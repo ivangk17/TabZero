@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Background -->
+  <rect width="128" height="128" rx="28" fill="#08080E"/>
+  <!-- Subtle grid -->
+  <rect width="128" height="128" rx="28" fill="url(#grid)" opacity="0.4"/>
+  <!-- Border ring -->
+  <rect x="4" y="4" width="120" height="120" rx="25" fill="none" stroke="#4DFFD2" stroke-width="2" opacity="0.6"/>
+  <!-- Zero glyph -->
+  <text
+    x="64"
+    y="88"
+    text-anchor="middle"
+    font-family="'Fragment Mono', 'Courier New', monospace"
+    font-size="72"
+    font-weight="bold"
+    fill="#4DFFD2"
+  >0</text>
+  <!-- Glow effect -->
+  <text
+    x="64"
+    y="88"
+    text-anchor="middle"
+    font-family="'Fragment Mono', 'Courier New', monospace"
+    font-size="72"
+    font-weight="bold"
+    fill="#4DFFD2"
+    opacity="0.25"
+    filter="url(#glow)"
+  >0</text>
+
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+    </filter>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <path d="M 16 0 L 0 0 0 16" fill="none" stroke="#4DFFD2" stroke-width="0.4"/>
+    </pattern>
+  </defs>
+</svg>

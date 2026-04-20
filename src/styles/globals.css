@@ -1,0 +1,131 @@
+/* ─── Fonts loaded via popup.html <link> ────────────────────────────────── */
+/* Syne (UI) + Fragment Mono (data / URLs) from Google Fonts               */
+
+/* ─── Design tokens ─────────────────────────────────────────────────────── */
+:root {
+  /* Surfaces */
+  --bg-base:      #08080E;
+  --bg-surface:   #0E0E1A;
+  --bg-elevated:  #151525;
+  --bg-hover:     #1C1C30;
+
+  /* Borders */
+  --border:       rgba(77, 255, 210, 0.09);
+  --border-hover: rgba(77, 255, 210, 0.22);
+  --border-focus: rgba(77, 255, 210, 0.5);
+
+  /* Brand */
+  --accent:       #4DFFD2;
+  --accent-dim:   rgba(77, 255, 210, 0.12);
+  --accent-glow:  rgba(77, 255, 210, 0.35);
+
+  /* Status */
+  --active:       #4DFFD2;
+  --dormant:      #5B7FA6;
+  --forgotten:    #FF5E3A;
+  --archived:     #8B6FBE;
+
+  /* Text */
+  --text-primary:   #E8E8F4;
+  --text-secondary: #9090B0;
+  --text-muted:     #4E4E70;
+
+  /* Typography */
+  --font-ui:   'Syne', sans-serif;
+  --font-mono: 'Fragment Mono', monospace;
+
+  /* Geometry */
+  --radius-sm: 4px;
+  --radius:    6px;
+  --radius-lg: 10px;
+}
+
+/* ─── Reset ─────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* ─── Root dimensions (Chrome extension popup) ───────────────────────────── */
+html, body, #root {
+  width:  400px;
+  height: 580px;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  /* Subtle grid texture */
+  background-image:
+    linear-gradient(rgba(77, 255, 210, 0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(77, 255, 210, 0.015) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* ─── Scrollbar ──────────────────────────────────────────────────────────── */
+::-webkit-scrollbar       { width: 2px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-hover); border-radius: 2px; }
+
+/* ─── Inputs ─────────────────────────────────────────────────────────────── */
+input {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  transition: border-color 0.15s;
+}
+input::placeholder { color: var(--text-muted); }
+input:focus { border-color: var(--border-focus); }
+
+/* ─── Buttons ────────────────────────────────────────────────────────────── */
+button {
+  font-family: var(--font-ui);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: color 0.15s;
+}
+button:hover { color: var(--text-primary); }
+
+/* ─── Keyframes ──────────────────────────────────────────────────────────── */
+@keyframes fadeSlide {
+  from { opacity: 0; transform: translateY(5px); }
+  to   { opacity: 1; transform: translateY(0);   }
+}
+
+@keyframes activePulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--accent-glow); }
+  50%       { box-shadow: 0 0 0 4px transparent;      }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ─── Utility classes ────────────────────────────────────────────────────── */
+.mono { font-family: var(--font-mono); }
+
+.text-muted    { color: var(--text-muted); }
+.text-secondary{ color: var(--text-secondary); }
+.text-accent   { color: var(--accent); }
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clamp-2 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.animate-in { animation: fadeSlide 0.18s ease both; }

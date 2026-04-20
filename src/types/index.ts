@@ -1,0 +1,171 @@
+// ─── Tab lifecycle status ────────────────────────────────────────────────────
+
+export type TabStatus = 'active' | 'dormant' | 'forgotten';
+export type FilterStatus = 'all' | TabStatus | 'archived' | 'workspaces' | 'sessions' | 'stats' | 'closed';
+
+// ─── Live tab record ─────────────────────────────────────────────────────────
+
+export interface TabRecord {
+  id: number;
+  title: string;
+  url: string;
+  favIconUrl?: string;
+  windowId: number;
+  status: TabStatus;
+  lastAccessed: number;
+  visitCount: number;
+  summary?: string;
+  pinned: boolean;
+  groupId?: number;
+  tags: string[];
+  workspaceId?: string;
+}
+
+// ─── Archived tab ────────────────────────────────────────────────────────────
+
+export interface ArchivedTab {
+  id: string;
+  title: string;
+  url: string;
+  favIconUrl?: string;
+  archivedAt: number;
+  lastAccessed: number;
+  summary?: string;
+  tags: string[];
+}
+
+// ─── Aggregated stats ────────────────────────────────────────────────────────
+
+export interface TabStats {
+  total: number;
+  active: number;
+  dormant: number;
+  forgotten: number;
+  archived: number;
+}
+
+// ─── AI provider ─────────────────────────────────────────────────────────────
+
+export type AiProvider = 'anthropic' | 'openrouter' | 'gemini';
+
+// ─── User settings ───────────────────────────────────────────────────────────
+
+export interface Settings {
+  aiProvider: AiProvider;
+  anthropicApiKey: string;
+  openrouterApiKey: string;
+  googleApiKey: string;
+  activeThresholdMinutes: number;
+  dormantThresholdHours: number;
+  autoArchiveForgotten: boolean;
+  summaryEnabled: boolean;
+  summaryModel: string;
+  productiveSites: string[];
+  distractionSites: string[];
+  tabCountAlert: boolean;
+  tabCountAlertThreshold: number;
+}
+
+// ─── Closed tab history ──────────────────────────────────────────────────────
+
+export interface ClosedTab {
+  id: string;
+  title: string;
+  url: string;
+  favIconUrl?: string;
+  closedAt: number;
+}
+
+// ─── Tags (Feature 5) ────────────────────────────────────────────────────────
+
+export interface TagDef {
+  id: string;
+  name: string;
+  color: string;
+}
+
+// ─── Duplicate Detection (Feature 1) ─────────────────────────────────────────
+
+export interface DuplicateGroup {
+  type: 'exact' | 'similar';
+  tabIds: number[];
+}
+
+// ─── Sessions (Feature 4) ────────────────────────────────────────────────────
+
+export interface SessionTab {
+  url: string;
+  title: string;
+  favIconUrl?: string;
+  summary?: string;
+}
+
+export interface SavedSession {
+  id: string;
+  name: string;
+  tabs: SessionTab[];
+  createdAt: number;
+  tabCount: number;
+}
+
+// ─── Workspaces (Feature 3) ──────────────────────────────────────────────────
+
+export interface Workspace {
+  id: string;
+  name: string;
+  color: string;
+  domains: string[];
+}
+
+// ─── Focus Mode (Feature 6) ──────────────────────────────────────────────────
+
+export interface FocusState {
+  active: boolean;
+  allowedUrls: string[];
+  savedTabUrls: string[];
+  startedAt: number;
+  durationMinutes: number;
+  pomodoroEnabled: boolean;
+}
+
+// ─── Time Tracking (Feature 7) ───────────────────────────────────────────────
+
+export interface TimeEntry {
+  domain: string;
+  seconds: number;
+  date: string; // "YYYY-MM-DD"
+}
+
+// ─── Chrome storage shape ────────────────────────────────────────────────────
+
+export interface StorageData {
+  tabs: Record<number, TabRecord>;
+  archivedTabs: ArchivedTab[];
+  settings: Settings;
+  lastSync: number;
+  duplicates: DuplicateGroup[];
+  sessions: SavedSession[];
+  urlTags: Record<string, string[]>;
+  tagDefinitions: TagDef[];
+  workspaces: Workspace[];
+  focusState: FocusState | null;
+  timeTracking: TimeEntry[];
+  tabNotes: Record<string, string>;
+  closedTabs: ClosedTab[];
+}
+
+// ─── Messages popup ↔ background ────────────────────────────────────────────
+
+export type BgMessage =
+  | { type: 'SYNC_NOW' }
+  | { type: 'GENERATE_SUMMARY'; tabId: number }
+  | { type: 'FOCUS_TAB'; tabId: number; windowId: number }
+  | { type: 'ARCHIVE_TAB'; tabId: number }
+  | { type: 'CLOSE_DUPLICATES'; keepId: number; closeIds: number[] }
+  | { type: 'START_FOCUS'; allowedTabIds: number[]; durationMinutes: number; pomodoroEnabled: boolean }
+  | { type: 'END_FOCUS' }
+  | { type: 'BULK_ARCHIVE'; tabIds: number[] };
+
+export type BgResponse =
+  | { success: true }
+  | { success: false; error: string };

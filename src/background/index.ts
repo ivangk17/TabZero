@@ -30,6 +30,7 @@ import {
 import { getDomain, isSiteBlocked, isTrackableUrl } from '../lib/utils';
 import { hasFocusPermission, hasSummaryPermission } from '../lib/permissions';
 import { sameTabMap } from './tabDiff';
+import { setupOmnibox } from './omnibox';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
@@ -159,6 +160,10 @@ function useActionForPanel(): void {
 chrome.runtime.onInstalled.addListener(useActionForPanel);
 chrome.runtime.onStartup.addListener(useActionForPanel);
 useActionForPanel();
+
+// Se registran al cargar el worker y no en onInstalled: un listener que sólo se
+// engancha al instalar desaparece en el siguiente arranque del navegador.
+setupOmnibox();
 
 // ─── Context menus ────────────────────────────────────────────────────────────
 

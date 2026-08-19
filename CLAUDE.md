@@ -153,6 +153,19 @@ Dark terminal aesthetic. No UI library. CSS variables in `src/styles/globals.css
 - `sessions`: capped at 20 (`SESSION_LIMIT` in `sessionManager.ts`)
 - Tab summary page content: first 800 chars of `document.body.innerText`
 
+### Omnibox
+`tz` + space searches open and archived tabs from the address bar
+(`src/background/omnibox.ts`). It **only reads** — picking an archived result
+opens it *without* unarchiving, because the omnibox is a three-keystroke,
+eyes-closed path and unarchiving has no undo from there.
+
+`omnibox` is a top-level manifest key, **not a permission** — it adds nothing to
+the install warning list.
+
+Suggestion targets are encoded in each suggestion's `content` (`tab:123`,
+`arch:<url>`) instead of cached in memory: the service worker can die between
+`onInputChanged` and `onInputEntered`.
+
 ### Manifest permissions
 `tabs`, `storage`, `alarms`, `scripting`, `windows`, `notifications`, `contextMenus`.
 

@@ -222,6 +222,71 @@ error, porque no tenerlo es el caso corriente y merece su propio mensaje.
 
 ---
 
+## Fase 5 — Esquema de storage y el día local
+
+### Un runner de migraciones, no un default más en el punto de lectura
+
+**Alternativa:** seguir como hasta ahora — cada campo nuevo se defaultea donde se
+lee. Es una línea y no necesita infraestructura.
+
+Funciona una vez. `focusState.phase` se resolvió así, con un `?? 'active'` suelto
+adentro de `phaseOf()`, y anduvo porque alguien se acordó de ese campo en ese
+punto de lectura. El problema es la forma de la falla del segundo: un campo nuevo
+sin default no explota, se cuela como `undefined` hasta una comparación y la deja
+siempre falsa. Es exactamente el modo en que `durationMinutes: undefined` habría
+dejado Focus sin apagarse nunca — el bug que perseguimos y que resultó ser otra
+cosa, pero cuya mecánica era real.
+
+El runner mueve el arreglo a un solo lugar, una sola vez, y deja el punto de
+lectura hablando de la forma de hoy.
+
+**Reglas que las migraciones tienen que cumplir**, y por qué:
+
+- **Idempotentes.** El popup y el service worker leen storage por su cuenta y
+  pueden migrar a la vez. No hay lock entre contextos, así que las dos escriben
+  el mismo patch y el resultado tiene que ser el mismo que si corriera una.
+- **Sobre datos crudos.** Reciben lo que hay en storage, que por definición tiene
+  una forma vieja. Tipar el parámetro con la interfaz de hoy sería mentir.
+- **No-op sobre instalación limpia.** Una instalación nueva arranca en v0 y corre
+  todas las migraciones antes de estampar la versión.
+
+`migrate()` **no escribe**: devuelve el patch. La capa de storage decide cuándo
+persistirlo, y el test no necesita un `chrome` falso.
+
+Un downgrade — storage más nuevo que el build — **no migra hacia atrás**. Pisar
+datos que esta versión no entiende es peor que dejarlos quietos.
+
+### El día pasa a hora local
+
+Cinco `toISOString().slice(0, 10)` sueltos definían el día en UTC. Para un
+usuario en UTC-3 el día cambiaba a las 21:00 de su reloj: el gráfico "de hoy"
+no era su hoy, y una sesión de las 22:00 se acreditaba a mañana.
+
+Ahora hay un solo formateador, `dayOf()` en `lib/utils.ts`, y usa componentes
+locales. `toISOString()` no sirve ni pasándole un offset, porque convierte a UTC
+antes de formatear.
+
+### Las entradas históricas NO se re-etiquetan
+
+Y esto contradice lo que dije al diferir el cambio, que era que necesitaba migrar
+las entradas guardadas. **No se puede.**
+
+Un `TimeEntry` es `{ domain, seconds, date }`. No guarda los timestamps del tramo
+que lo generó, sólo la fecha ya resuelta. Para re-bucketear de UTC a local haría
+falta saber en qué momento del día se consumieron esos segundos, y esa
+información no está. Cualquier reparto sería inventado, y correr el día entero
+sería peor: acertaría en las horas que hoy están bien y erraría en todas.
+
+Así que la migración no toca `timeTracking`. Queda una costura: las entradas
+anteriores al cambio están etiquetadas en UTC, las nuevas en local. Para un
+usuario en UTC-3 eso desplaza hasta 3 horas de cada día viejo.
+
+**La costura se cierra sola.** `purgeOldEntries` retiene 30 días, así que a los
+30 días de actualizar no queda ninguna entrada con etiqueta UTC. Fabricar
+precisión para un problema que caduca solo es el peor negocio disponible.
+
+---
+
 ## Huecos conocidos
 
 Cosas ciertas, decididas, no olvidadas.
@@ -229,6 +294,6 @@ Cosas ciertas, decididas, no olvidadas.
 | Hueco | Dónde | Por qué sigue abierto |
 |---|---|---|
 | Un embed de otro origen no recibe el pausado | `lib/focusOverlay.ts` `showOverlay` | `allFrames` sólo alcanza frames de orígenes concedidos. Cerrarlo pide `<all_urls>`, que es justo lo que dejamos de exigir. |
-| El día es UTC, no local | `services/timerTracker.ts` `dayOf` | Pasarlo a local reetiquetaría en silencio todo lo guardado. Cambio aparte, con migración. |
 | Un crash dentro de un lote repite hasta 4 tabs | `services/focusMode.ts` | `RESTORE_BATCH = 1` lo cierra, a costa de un write por tab. |
-| Sin `schemaVersion` ni runner de migraciones | `lib/storage.ts` | `phase` ya está parcheado a mano con un `??` suelto. El segundo campo nuevo va a fallar en silencio. |
+| La UI deja configurar un dominio en las dos listas | `popup/App.tsx` | Hay una regla única que la resuelve, pero lo correcto es que no se pueda crear. |
+| Las entradas de `timeTracking` previas a la Fase 5 tienen fecha UTC | `services/timerTracker.ts` | No guardan timestamps, así que no se pueden re-bucketear. Caduca solo a los 30 días por `purgeOldEntries`. |

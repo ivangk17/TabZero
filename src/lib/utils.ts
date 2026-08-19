@@ -10,9 +10,32 @@ export function getDomain(url: string): string {
   }
 }
 
-/** Today's date as "YYYY-MM-DD". */
+/**
+ * El día al que pertenece un instante, en HORA LOCAL, como "YYYY-MM-DD".
+ *
+ * Único formateador de días de la app: todo lo que compare o construya una
+ * fecha de TimeEntry pasa por acá. Antes había cinco `toISOString().slice(0,10)`
+ * sueltos, que es UTC — para un usuario en UTC-3 el día cambiaba a las 21:00 de
+ * su reloj, y "hoy" en la vista de stats no era su hoy.
+ *
+ * toISOString() no sirve ni pasándole un offset: convierte a UTC antes de
+ * formatear. Hay que leer los componentes locales.
+ */
+export function dayOf(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Medianoche local siguiente a `at`. El corte con el que se parten los tramos. */
+export function nextMidnight(at: number): number {
+  const d = new Date(at);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+}
+
+/** Today's date as "YYYY-MM-DD", hora local. */
 export function todayString(): string {
-  return new Date().toISOString().slice(0, 10);
+  return dayOf(Date.now());
 }
 
 /**

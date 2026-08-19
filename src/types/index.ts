@@ -180,6 +180,8 @@ export interface StorageData {
   lastSeenAt: number;
   tabNotes: Record<string, string>;
   closedTabs: ClosedTab[];
+  /** Versión del esquema con la que se escribió. Ver lib/migrations.ts. */
+  schemaVersion: number;
 }
 
 // ─── Messages popup ↔ background ────────────────────────────────────────────

@@ -103,8 +103,10 @@ function harness() {
 }
 
 describe('creditableSlices', () => {
-  // Medianoche UTC del 2026-08-19, la misma convención que todayString().
-  const midnight = Date.UTC(2026, 7, 19);
+  // Medianoche LOCAL del 2026-08-19. Fase 3: el día pasó de UTC a hora local,
+  // así que el corte es el del reloj del usuario y no el de Greenwich. El test
+  // no fija un huso: construye la medianoche local de quien lo corra.
+  const midnight = new Date(2026, 7, 19).getTime();
 
   it('deja una sesión de un solo día en un solo trozo', () => {
     const start = midnight + 10 * 3600_000; // 10:00 UTC

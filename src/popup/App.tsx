@@ -3,7 +3,7 @@ import { useTabs } from '../hooks/useTabs';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
-import { getDomain, formatDuration, matchesAnyDomain } from '../lib/utils';
+import { getDomain, formatDuration, matchesAnyDomain, todayString } from '../lib/utils';
 import { classifySite, siteTypeColor, calcFocusScore } from '../services/distractionScore';
 import { findTagDef, TAG_COLORS, createTagDef } from '../services/tagManager';
 import { exportSessionAsJson, formatSessionDate } from '../services/sessionManager';
@@ -972,7 +972,7 @@ function StatsView({ timeTracking, settings }: {
           const total = day.productive + day.distraction + day.neutral;
           const pct = total / maxDayTotal;
           const label = new Date(day.date).toLocaleDateString('es', { weekday: 'short' }).slice(0, 2).toUpperCase();
-          const isToday = day.date === new Date().toISOString().slice(0, 10);
+          const isToday = day.date === todayString();
           return (
             <div key={day.date} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
               <div style={{ width: '100%', height: 48, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>

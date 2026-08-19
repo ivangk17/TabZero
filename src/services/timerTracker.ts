@@ -1,5 +1,5 @@
 import type { ActiveSession, Settings, TimeEntry } from '../types';
-import { getDomain, todayString, formatDuration } from '../lib/utils';
+import { dayOf, getDomain, nextMidnight, todayString, formatDuration } from '../lib/utils';
 import { classifyDomain } from '../lib/classifier';
 
 export { formatDuration };
@@ -33,19 +33,6 @@ export function creditableSeconds(startedAt: number, endsAt: number): number {
 }
 
 /**
- * El día al que pertenece un instante, con la MISMA convención que
- * `todayString()`: el corte es la medianoche UTC, no la local. Para un usuario
- * en UTC-3 el día cambia a las 21:00 de su reloj.
- *
- * Se mantiene a propósito. Cambiarlo a hora local reetiquetaría en silencio
- * cada entrada ya guardada y desalinearía `getTodayStats`. Si el día local es
- * lo que se quiere, es un cambio aparte y con migración.
- */
-export function dayOf(at: number): string {
-  return new Date(at).toISOString().slice(0, 10);
-}
-
-/**
  * Parte un tramo acreditable en trozos por día, cada uno con su fecha.
  *
  * Una sesión que cruza la medianoche pertenece a dos días. Acreditarla entera
@@ -66,9 +53,7 @@ export function creditableSlices(
   let cursor = endsAt - total * 1000; // arranque efectivo, ya recortado por el cap
 
   while (cursor < endsAt) {
-    const d = new Date(cursor);
-    const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-    const sliceEnd = Math.min(nextMidnight, endsAt);
+    const sliceEnd = Math.min(nextMidnight(cursor), endsAt);
     const seconds = Math.floor((sliceEnd - cursor) / 1000);
     if (seconds > 0) slices.push({ date: dayOf(cursor), seconds });
     cursor = sliceEnd;
@@ -199,7 +184,7 @@ export function accumulateTime(
 export function purgeOldEntries(entries: TimeEntry[], keepDays = 30): TimeEntry[] {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - keepDays);
-  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const cutoffStr = dayOf(cutoff.getTime());
   return entries.filter((e) => e.date >= cutoffStr);
 }
 
@@ -227,7 +212,7 @@ export function getWeeklyStats(entries: TimeEntry[]): Array<{ date: string; prod
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    days.push(d.toISOString().slice(0, 10));
+    days.push(dayOf(d.getTime()));
   }
   return days.map((date) => {
     const dayEntries = entries.filter((e) => e.date === date);
@@ -248,7 +233,7 @@ export function getWeeklyStatsWithClassification(
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    days.push(d.toISOString().slice(0, 10));
+    days.push(dayOf(d.getTime()));
   }
   return days.map((date) => {
     const dayEntries = entries.filter((e) => e.date === date);

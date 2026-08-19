@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusState, Settings } from '../types';
-import { isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain } from './utils';
+import { dayOf, isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain, nextMidnight, todayString } from './utils';
 
 const focus = (allowedUrls: string[] = []): FocusState => ({
   active: true,
@@ -131,5 +131,47 @@ describe('isTrackableUrl', () => {
     expect(isTrackableUrl('about:blank')).toBe(false);
     expect(isTrackableUrl('file:///D:/algo.html')).toBe(false);
     expect(isTrackableUrl('')).toBe(false);
+  });
+});
+
+// ─── El día, en hora local (Fase 3) ──────────────────────────────────────────
+
+describe('dayOf', () => {
+  it('usa el reloj local, no UTC', () => {
+    // El caso que motivó el cambio: en UTC-3, las 22:00 del 19 son todavía el 19
+    // para el usuario, pero toISOString() ya las llama 20. El test no fija un
+    // huso — construye la fecha local y verifica que salga esa misma.
+    const tarde = new Date(2026, 7, 19, 22, 30);
+    expect(dayOf(tarde.getTime())).toBe('2026-08-19');
+
+    const temprano = new Date(2026, 7, 19, 0, 30);
+    expect(dayOf(temprano.getTime())).toBe('2026-08-19');
+  });
+
+  it('padea mes y día a dos dígitos', () => {
+    expect(dayOf(new Date(2026, 0, 5).getTime())).toBe('2026-01-05');
+  });
+
+  it('la medianoche local pertenece al día que empieza', () => {
+    const medianoche = new Date(2026, 7, 19).getTime();
+    expect(dayOf(medianoche)).toBe('2026-08-19');
+    expect(dayOf(medianoche - 1)).toBe('2026-08-18');
+  });
+
+  it('todayString es dayOf(ahora)', () => {
+    expect(todayString()).toBe(dayOf(Date.now()));
+  });
+});
+
+describe('nextMidnight', () => {
+  it('devuelve la medianoche local siguiente', () => {
+    const at = new Date(2026, 7, 19, 22, 30).getTime();
+    expect(nextMidnight(at)).toBe(new Date(2026, 7, 20).getTime());
+  });
+
+  it('desde la medianoche exacta salta al día siguiente, no se queda quieta', () => {
+    // Si devolviera el mismo instante, el loop de creditableSlices no avanzaría.
+    const medianoche = new Date(2026, 7, 19).getTime();
+    expect(nextMidnight(medianoche)).toBe(new Date(2026, 7, 20).getTime());
   });
 });

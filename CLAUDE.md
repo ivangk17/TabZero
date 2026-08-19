@@ -65,6 +65,17 @@ the install-time warning the permission work went out of its way to remove — s
 2. Add default value in `getStorage()` in `src/lib/storage.ts` (also add to `ALL_KEYS` array)
 3. Add state + `onChanged` listener in `src/hooks/useTabs.ts`
 
+**Adding a field to an existing key is different** — existing installs already
+hold the old shape. Write a migration in `src/lib/migrations.ts` and bump
+`SCHEMA_VERSION`; do NOT default it at the point of read. A default in one read
+site works exactly once: the next new field slips through as `undefined` into a
+comparison that then never matches, and nothing throws. A test asserts
+`SCHEMA_VERSION` equals the highest migration, so forgetting the bump fails the
+suite instead of silently skipping the migration.
+
+Days are `dayOf()` in `src/lib/utils.ts` — **local time, never `toISOString()`**,
+which is UTC and shifts the day boundary by the user's offset.
+
 ### Adding a new background operation
 1. Add a new variant to the `BgMessage` union in `src/types/index.ts`
 2. Handle it in the `chrome.runtime.onMessage` listener in `src/background/index.ts`

@@ -1,3 +1,4 @@
+import { migrate, pendingMigrations, SCHEMA_VERSION } from './migrations';
 import type {
   ActiveSession,
   ArchivedTab,
@@ -85,13 +86,42 @@ const ALL_KEYS = [
   'workspaces', 'focusState', 'timeTracking',
   'activeSession', 'lastSeenAt',
   'tabNotes', 'closedTabs',
+  'schemaVersion',
 ] as const;
+
+// ─── Migraciones ─────────────────────────────────────────────────────────────
+
+// Una vez por contexto alcanza: después del primer write la versión ya está en
+// storage y migrate() corta en la comparación. El flag sólo evita que una
+// ráfaga de lecturas concurrentes al arrancar escriba el mismo patch N veces.
+let schemaChecked = false;
+
+/**
+ * Deja el storage crudo en la versión de este build. Devuelve el crudo ya
+ * migrado, para que quien llamó no lea la forma vieja que acaba de reemplazar.
+ */
+async function applyMigrations(raw: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (schemaChecked) return raw;
+  const result = migrate(raw);
+  schemaChecked = true;
+  if (!result) return raw;
+
+  console.info(
+    `[TabZero] storage: migrando v${result.from} → v${SCHEMA_VERSION}`,
+    pendingMigrations(result.from).map((m) => m.describe),
+  );
+  await set(result.patch as Partial<StorageData>);
+  return { ...raw, ...result.patch };
+}
 
 // ─── Read ────────────────────────────────────────────────────────────────────
 
 export function getStorage(): Promise<StorageData> {
   return new Promise((resolve) => {
-    chrome.storage.local.get([...ALL_KEYS], (result) => {
+    chrome.storage.local.get([...ALL_KEYS], async (raw) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- storage crudo:
+      // la forma la imponen los ?? de abajo, igual que antes de las migraciones.
+      const result = (await applyMigrations(raw as Record<string, unknown>)) as Record<string, any>;
       resolve({
         tabs:           result['tabs']           ?? {},
         archivedTabs:   result['archivedTabs']   ?? [],
@@ -108,6 +138,7 @@ export function getStorage(): Promise<StorageData> {
         lastSeenAt:     result['lastSeenAt']     ?? 0,
         tabNotes:       result['tabNotes']       ?? {},
         closedTabs:     result['closedTabs']     ?? [],
+        schemaVersion:  (result['schemaVersion'] as number | undefined) ?? SCHEMA_VERSION,
       });
     });
   });

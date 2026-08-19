@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo, type CSSProperties } from 'react';
 import { useTabs } from '../hooks/useTabs';
 import { useNow } from '../hooks/useNow';
+import { useRefreshOnFocus } from '../hooks/useRefreshOnFocus';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
@@ -25,6 +26,7 @@ import type {
   ClosedTab,
   DuplicateGroup,
   FilterStatus,
+  FocusState,
   Settings,
   SummaryFailure,
   TabRecord,
@@ -85,7 +87,15 @@ const QUOTA_WARN_RATIO = 0.8;
 function StorageUsageRow() {
   const [usage, setUsage] = useState<StorageUsage | null>(null);
 
-  useEffect(() => { getStorageUsage().then(setUsage).catch(() => undefined); }, []);
+  const refreshTick = useRefreshOnFocus();
+
+  useEffect(() => {
+    // `cancelled` evita el setState sobre un componente ya desmontado cuando el
+    // panel se cierra con la lectura en vuelo.
+    let cancelled = false;
+    getStorageUsage().then((u) => { if (!cancelled) setUsage(u); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [refreshTick]);
   if (!usage) return null;
 
   const pct = Math.min(100, Math.round(usage.ratio * 100));
@@ -125,6 +135,37 @@ function StorageUsageRow() {
   );
 }
 
+// ─── Contador de Focus ────────────────────────────────────────────────────────
+
+/**
+ * El contador de Focus, con su propio tick de 1 segundo.
+ *
+ * Vive en un componente propio por una sola razón: el `setState` del tick tiene
+ * que estar acá adentro. Cuando el intervalo colgaba de `App`, cada segundo
+ * re-renderizaba el árbol entero —header, filtros y la lista completa de
+ * pestañas— para cambiar dos dígitos. En un popup que vivía segundos daba lo
+ * mismo; en un panel abierto una hora son 3600 renders de toda la UI.
+ *
+ * No recibe los minutos calculados: recibe el `focusState` y los calcula. Si le
+ * pasáramos el número ya hecho, quien lo calcula volvería a ser `App` y el
+ * re-render volvería a subir.
+ */
+function FocusCountdown({ focusState, suffix = '' }: {
+  focusState: FocusState;
+  suffix?: string;
+}) {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!focusState.pomodoroEnabled) return;
+    const id = setInterval(() => setTick((n) => n + 1), 1_000);
+    return () => clearInterval(id);
+  }, [focusState.pomodoroEnabled]);
+
+  if (!focusState.pomodoroEnabled) return <>🎯</>;
+  return <>{formatFocusTimer(focusMinutesRemaining(focusState))}{suffix}</>;
+}
+
 // ─── Atajos de teclado ────────────────────────────────────────────────────────
 
 /**
@@ -140,9 +181,15 @@ function StorageUsageRow() {
 function ShortcutsRow() {
   const [commands, setCommands] = useState<chrome.commands.Command[]>([]);
 
+  const refreshTick = useRefreshOnFocus();
+
   useEffect(() => {
-    chrome.commands.getAll().then(setCommands).catch(() => undefined);
-  }, []);
+    let cancelled = false;
+    chrome.commands.getAll()
+      .then((c) => { if (!cancelled) setCommands(c); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [refreshTick]);
 
   if (commands.length === 0) return null;
 
@@ -1157,6 +1204,8 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
   const [apiKey, setApiKey]         = useState('');
   const [model, setModel]           = useState(settings.summaryModel);
   const [saved, setSaved]           = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (savedTimer.current) clearTimeout(savedTimer.current); }, []);
   const [activeMin, setActiveMin]   = useState(String(settings.activeThresholdMinutes));
   const [dormantH, setDormantH]     = useState(String(settings.dormantThresholdHours));
   const [settingsTab, setSettingsTab] = useState<'ai' | 'sites' | 'tags' | 'data'>('ai');
@@ -1187,7 +1236,9 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
     onSave(patch);
     setApiKey('');
     setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    // El id se guarda para limpiarlo al desmontar: en el panel, guardar y
+    // cerrar deja un setState apuntando a un componente que ya no existe.
+    savedTimer.current = setTimeout(() => setSaved(false), 2000);
   }
 
   function handleSaveSites() {
@@ -1670,17 +1721,18 @@ export default function App() {
   // Un tick por minuto para todo lo que se deriva de la hora en render: los
   // tiempos relativos, el corte de día de las stats. El panel vive horas y sin
   // esto se queda con el reloj del momento en que se abrió.
+  // El sync diferido tras cerrar duplicadas: le damos medio segundo a Chrome
+  // para que los onRemoved lleguen antes de releer. Con cleanup porque en el
+  // panel cerrar duplicadas y cerrar el panel puede pasar en ese medio segundo.
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleSync = useCallback(() => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => syncNow(), 500);
+  }, [syncNow]);
+  useEffect(() => () => { if (syncTimer.current) clearTimeout(syncTimer.current); }, []);
+
   const now = useNow(60_000);
   const focusScore = settings ? calcFocusScore(allLiveTabs, settings) : 100;
-  const focusMinsLeft = focusState ? focusMinutesRemaining(focusState) : 0;
-
-  // Live focus timer refresh
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!focusState?.active || !focusState.pomodoroEnabled) return;
-    const id = setInterval(() => setTick((n) => n + 1), 1_000);
-    return () => clearInterval(id);
-  }, [focusState]);
 
   const dupCount = duplicates.reduce((s, g) => s + g.tabIds.length - 1, 0);
 
@@ -1744,7 +1796,7 @@ export default function App() {
             {/* Focus timer */}
             {focusState?.active && (
               <span style={{ fontSize: 9, ...mono, color: '#FF4A4A', animation: 'activePulse 2s infinite' }}>
-                {focusState.pomodoroEnabled ? formatFocusTimer(focusMinsLeft) : '🎯'}
+                <FocusCountdown focusState={focusState} />
               </span>
             )}
 
@@ -1853,7 +1905,7 @@ export default function App() {
           onClose={() => setShowDuplicates(false)}
           onCloseDups={(keepId, closeIds) => {
             closeDuplicates(keepId, closeIds);
-            setTimeout(() => syncNow(), 500);
+            scheduleSync();
           }} />
       )}
 
@@ -1879,7 +1931,7 @@ export default function App() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 10, ...mono, color: '#FF4A4A' }}>
               🎯 Focus activo
-              {focusState.pomodoroEnabled ? ` · ${formatFocusTimer(focusMinsLeft)} restantes` : ''}
+              {focusState.pomodoroEnabled && <> · <FocusCountdown focusState={focusState} suffix=" restantes" /></>}
             </span>
             <button onClick={() => { endFocus(); setShowFocus(false); }}
               style={{ ...chip('var(--forgotten)'), padding: '3px 8px', fontSize: 9 }}>

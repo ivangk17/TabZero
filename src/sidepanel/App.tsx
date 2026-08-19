@@ -125,6 +125,59 @@ function StorageUsageRow() {
   );
 }
 
+// ─── Atajos de teclado ────────────────────────────────────────────────────────
+
+/**
+ * Las acciones rápidas viven en atajos y en el menú del ícono; el panel es el
+ * único lugar donde el usuario está mirando, así que acá se enteran de que
+ * existen.
+ *
+ * Se leen con chrome.commands.getAll() y no se hardcodean por dos razones: el
+ * usuario puede reasignarlas, y si Chrome no pudo asignar una tecla sugerida
+ * —porque choca con algo que ya usa— la lista lo muestra vacío en vez de
+ * mentir con la combinación que pedimos en el manifest.
+ */
+function ShortcutsRow() {
+  const [commands, setCommands] = useState<chrome.commands.Command[]>([]);
+
+  useEffect(() => {
+    chrome.commands.getAll().then(setCommands).catch(() => undefined);
+  }, []);
+
+  if (commands.length === 0) return null;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ fontSize: 9, ...mono, color: 'var(--text-muted)', letterSpacing: '0.08em' }}>
+        ATAJOS DE TECLADO
+      </div>
+
+      {commands.map((c) => (
+        <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+          <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{c.description || c.name}</span>
+          <span style={{
+            fontSize: 9, ...mono, whiteSpace: 'nowrap',
+            color: c.shortcut ? 'var(--accent)' : 'var(--text-muted)',
+          }}>
+            {c.shortcut || 'sin asignar'}
+          </span>
+        </div>
+      ))}
+
+      <span style={{ fontSize: 9, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+        Las mismas acciones están en el menú del ícono de TabZero, con click derecho.
+      </span>
+
+      {/* chrome:// no se puede abrir desde un <a>: hay que pedirlo por la API. */}
+      <button
+        onClick={() => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })}
+        style={{ ...chip('var(--text-secondary)'), alignSelf: 'flex-start', padding: '4px 8px' }}>
+        Configurar atajos
+      </button>
+    </div>
+  );
+}
+
 // ─── Badge (filter bar) ───────────────────────────────────────────────────────
 
 function Badge({ label, color, active, count, onClick }: {
@@ -1337,6 +1390,10 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
 
       {settingsTab === 'data' && (
         <>
+          <div style={{ marginBottom: 14 }}>
+            <ShortcutsRow />
+          </div>
+
           <div style={{ fontSize: 9, ...mono, color: 'var(--text-muted)', marginBottom: 8, letterSpacing: '0.08em' }}>
             EXPORTAR / IMPORTAR CONFIGURACIÓN
           </div>

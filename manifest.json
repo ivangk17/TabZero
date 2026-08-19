@@ -18,7 +18,16 @@
       "suggested_key": {
         "default": "Ctrl+Shift+X"
       },
-      "description": "Archive current tab"
+      "description": "Archivar esta pestaña"
+    },
+    "end-focus": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y"
+      },
+      "description": "Terminar modo Focus"
+    },
+    "sync-now": {
+      "description": "Sincronizar ahora"
     }
   },
   "host_permissions": [
@@ -31,7 +40,6 @@
     "<all_urls>"
   ],
   "action": {
-    "default_popup": "popup.html",
     "default_title": "TabZero",
     "default_icon": {
       "16": "icons/icon16.png",

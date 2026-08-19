@@ -150,57 +150,78 @@ chrome.runtime.onInstalled.addListener(() => {
   syncAllTabs();
 });
 
+// El click en el ícono abre el panel. Sólo funciona si el manifest NO declara
+// action.default_popup: con un popup configurado, el popup gana y esto se
+// ignora en silencio. Por eso el popup se borró en vez de quedar escondido.
+// Se registra en los dos eventos porque onInstalled no corre al reiniciar.
+function useActionForPanel(): void {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
+}
+chrome.runtime.onInstalled.addListener(useActionForPanel);
+chrome.runtime.onStartup.addListener(useActionForPanel);
+useActionForPanel();
+
 // ─── Context menus ────────────────────────────────────────────────────────────
 
+/**
+ * Los menús son la superficie VISIBLE de las acciones rápidas.
+ *
+ * Al sacar el popup, las tres acciones sólo viven en atajos de teclado, y un
+ * atajo que nadie sabe que existe no existe. El menú del ícono —click derecho
+ * sobre el ícono de la extensión— es donde el usuario las descubre, así que
+ * cada título dice el verbo completo y no una abreviatura.
+ */
 function setupContextMenus() {
   chrome.contextMenus.removeAll(() => {
+    for (const item of [
+      { id: 'tz-archive',    title: 'Archivar esta pestaña' },
+      { id: 'tz-end-focus',  title: 'Terminar modo Focus' },
+      { id: 'tz-sync',       title: 'Sincronizar ahora' },
+    ]) {
+      chrome.contextMenus.create({ ...item, contexts: ['action'] });
+    }
+
+    // La misma acción sobre la página, que es donde el usuario ya la usaba.
     chrome.contextMenus.create({
-      id: 'tz-archive',
-      title: 'Archivar esta tab — TabZero',
-      contexts: ['page'],
-    });
-    chrome.contextMenus.create({
-      id: 'tz-open',
-      title: 'Abrir TabZero',
-      contexts: ['page'],
-    });
-    chrome.contextMenus.create({
-      id: 'tz-panel',
-      title: 'Abrir panel TabZero',
+      id: 'tz-archive-page',
+      title: 'Archivar esta pestaña — TabZero',
       contexts: ['page'],
     });
   });
 }
 
+/** Archiva la pestaña que recibió el click. Compartida por menú y comando. */
+async function archiveTabById(tabId: number): Promise<void> {
+  const tabs = await readKey('tabs');
+  const record = tabs[tabId];
+  if (!record) return;
+  const settings = await readKey('settings');
+  const { pruned, total } = await archiveTabs([record]);
+  warnIfArchiveFilling(pruned, total, settings.archiveLimit);
+  chrome.tabs.remove(record.id).catch(() => undefined);
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'tz-archive' && tab?.id) {
-    readKey('tabs').then(async (tabs) => {
-      const record = tabs[tab.id!];
-      if (!record) return;
-      await archiveTabs([record]);
-      chrome.tabs.remove(record.id).catch(() => undefined);
-    }).catch(() => undefined);
+  const id = info.menuItemId;
+  if ((id === 'tz-archive' || id === 'tz-archive-page') && tab?.id) {
+    void archiveTabById(tab.id);
   }
-  if (info.menuItemId === 'tz-open') {
-    chrome.action.openPopup().catch(() => undefined);
-  }
-  // sidePanel.open() exige gesto del usuario: el click del menú lo es.
-  if (info.menuItemId === 'tz-panel' && tab?.windowId !== undefined) {
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
-  }
+  if (id === 'tz-end-focus') void endFocusSession();
+  if (id === 'tz-sync') void syncAllTabs();
 });
 
 // ─── Keyboard commands ────────────────────────────────────────────────────────
 
+// Los tres comandos hacen lo mismo que los tres ítems de menú. Iniciar Focus NO
+// está entre ellos: necesita elegir qué pestañas quedan y pedir permiso de
+// sitios, y permissions.request() sólo promptea con un gesto del usuario en una
+// página de extensión — el worker no puede. Terminar Focus sí es un verbo puro.
 chrome.commands.onCommand.addListener((command) => {
+  if (command === 'end-focus') { void endFocusSession(); return; }
+  if (command === 'sync-now')  { void syncAllTabs(); return; }
   if (command === 'archive-current-tab') {
-    chrome.tabs.query({ active: true, currentWindow: true }, async ([tab]) => {
-      if (!tab?.id) return;
-      const tabs = await readKey('tabs');
-      const record = tabs[tab.id];
-      if (!record) return;
-      await archiveTabs([record]);
-      chrome.tabs.remove(record.id).catch(() => undefined);
+    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+      if (tab?.id) void archiveTabById(tab.id);
     });
   }
 });

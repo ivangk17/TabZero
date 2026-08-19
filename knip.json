@@ -2,9 +2,7 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
     "src/background/index.ts",
-    "src/popup/main.tsx",
     "src/sidepanel/main.tsx",
-    "popup.html",
     "sidepanel.html",
     "scripts/*.mjs"
   ],

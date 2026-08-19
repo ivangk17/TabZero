@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { semanticSearch, type SearchableTab } from '../lib/ai';
+import { getActiveApiKey, semanticSearch, type SearchableTab } from '../lib/ai';
 import type { ArchivedTab, Settings, TabRecord } from '../types';
 
 const SYNONYMS: Record<string, string[]> = {
@@ -44,12 +44,6 @@ function matchesLocal(q: string, tab: { title: string; url: string; summary?: st
   return false;
 }
 
-function getActiveKey(settings: Settings): string {
-  if (settings.aiProvider === 'openrouter') return settings.openrouterApiKey;
-  if (settings.aiProvider === 'gemini') return settings.googleApiKey;
-  return settings.anthropicApiKey;
-}
-
 export interface ContextSearchResult {
   query: string;
   setQuery: (q: string) => void;
@@ -68,8 +62,9 @@ export function useContextSearch(
   const [aiRanked, setAiRanked] = useState<number[] | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchGenRef = useRef(0);
 
-  const hasAiKey = Boolean(settings && getActiveKey(settings));
+  const hasAiKey = Boolean(settings && getActiveApiKey(settings));
   const aiEligible = hasAiKey && query.trim().length >= 3;
 
   useEffect(() => {
@@ -82,6 +77,7 @@ export function useContextSearch(
     }
 
     timerRef.current = setTimeout(async () => {
+      const gen = ++searchGenRef.current;
       setIsSearching(true);
       try {
         const searchable: SearchableTab[] = tabs.map((t, i) => ({
@@ -91,11 +87,13 @@ export function useContextSearch(
           summary: t.summary,
         }));
         const ranked = await semanticSearch(query.trim(), searchable, settings!);
-        setAiRanked(ranked.length > 0 ? ranked : null);
+        if (searchGenRef.current === gen) {
+          setAiRanked(ranked.length > 0 ? ranked : null);
+        }
       } catch {
-        setAiRanked(null);
+        if (searchGenRef.current === gen) setAiRanked(null);
       } finally {
-        setIsSearching(false);
+        if (searchGenRef.current === gen) setIsSearching(false);
       }
     }, 600);
 
@@ -107,6 +105,7 @@ export function useContextSearch(
   // Drop stale AI results when the tab list shrinks (tabs closed/archived)
   const tabCount = tabs.length;
   useEffect(() => {
+    searchGenRef.current++;
     setAiRanked(null);
   }, [tabCount]);
 

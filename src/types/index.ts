@@ -46,7 +46,7 @@ export interface TabStats {
 
 // ─── AI provider ─────────────────────────────────────────────────────────────
 
-export type AiProvider = 'anthropic' | 'openrouter' | 'gemini';
+export type AiProvider = 'anthropic' | 'openrouter' | 'gemini' | 'deepseek';
 
 // ─── User settings ───────────────────────────────────────────────────────────
 
@@ -55,6 +55,7 @@ export interface Settings {
   anthropicApiKey: string;
   openrouterApiKey: string;
   googleApiKey: string;
+  deepseekApiKey: string;
   activeThresholdMinutes: number;
   dormantThresholdHours: number;
   autoArchiveForgotten: boolean;

@@ -48,7 +48,7 @@ TabZero is a Chrome Extension (Manifest V3) built with React 18 + Vite + TypeScr
 3. Call `chrome.runtime.sendMessage(...)` from the popup
 
 ### AI providers
-Three providers: `anthropic`, `openrouter`, `gemini`. Each has its own API key field in `Settings` (`anthropicApiKey`, `openrouterApiKey`, `googleApiKey`). Any code that resolves the active key must handle all three — currently `getActiveApiKey()` in `ai.ts`, `getActiveKey()` in `useContextSearch.ts`, the `activeKey` derivation in `App.tsx`, and `maybeSummarize()` in `background/index.ts`.
+Four providers: `anthropic`, `openrouter`, `gemini`, `deepseek`. Each has its own API key field in `Settings` (`anthropicApiKey`, `openrouterApiKey`, `googleApiKey`, `deepseekApiKey`). Key resolution is centralized in `ai.ts`: `getApiKeyFor(provider, settings)` and `getActiveApiKey(settings)` — use these everywhere (popup, hooks, background) instead of re-deriving the key. When adding a provider: extend `AiProvider`, add the key field to `Settings` + `DEFAULT_SETTINGS`, handle it in `getApiKeyFor()` and `callAI()` in `ai.ts`, add it to `PROVIDER_DEFAULTS` + the `<select>` + `keyField` in `App.tsx`, and add its API host to `host_permissions` in `manifest.json`. OpenRouter and DeepSeek share the OpenAI-compatible `callOpenAICompat()` helper.
 
 ### Storage keys
 `tabs`, `archivedTabs`, `settings`, `lastSync`, `duplicates`, `sessions`, `urlTags`, `tagDefinitions`, `workspaces`, `focusState`, `timeTracking`, `tabNotes`, `closedTabs`.

@@ -1,8 +1,9 @@
-import type { Settings } from '../types';
+import type { AiProvider, Settings } from '../types';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
 const GEMINI_URL = (model: string, key: string) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
 
@@ -11,10 +12,15 @@ interface Message {
   content: string;
 }
 
-function getActiveApiKey(settings: Settings): string {
-  if (settings.aiProvider === 'openrouter') return settings.openrouterApiKey;
-  if (settings.aiProvider === 'gemini') return settings.googleApiKey;
+export function getApiKeyFor(provider: AiProvider, settings: Settings): string {
+  if (provider === 'openrouter') return settings.openrouterApiKey;
+  if (provider === 'gemini') return settings.googleApiKey;
+  if (provider === 'deepseek') return settings.deepseekApiKey;
   return settings.anthropicApiKey;
+}
+
+export function getActiveApiKey(settings: Settings): string {
+  return getApiKeyFor(settings.aiProvider, settings);
 }
 
 async function callAnthropic(
@@ -45,19 +51,23 @@ async function callAnthropic(
   return data.content[0]?.text?.trim() ?? '';
 }
 
-async function callOpenRouter(
+// OpenRouter and DeepSeek both speak the OpenAI chat-completions dialect
+async function callOpenAICompat(
+  name: string,
+  url: string,
+  apiKey: string,
+  model: string,
   messages: Message[],
-  maxTokens: number,
-  settings: Settings
+  maxTokens: number
 ): Promise<string> {
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${settings.openrouterApiKey}`,
+      'Authorization': `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: settings.summaryModel,
+      model,
       max_tokens: maxTokens,
       messages,
     }),
@@ -65,7 +75,7 @@ async function callOpenRouter(
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new Error(`OpenRouter API ${res.status}: ${body}`);
+    throw new Error(`${name} API ${res.status}: ${body}`);
   }
 
   const data = await res.json() as { choices: Array<{ message: { content: string } }> };
@@ -102,7 +112,12 @@ async function callAI(
   maxTokens: number,
   settings: Settings
 ): Promise<string> {
-  if (settings.aiProvider === 'openrouter') return callOpenRouter(messages, maxTokens, settings);
+  if (settings.aiProvider === 'openrouter') {
+    return callOpenAICompat('OpenRouter', OPENROUTER_URL, settings.openrouterApiKey, settings.summaryModel, messages, maxTokens);
+  }
+  if (settings.aiProvider === 'deepseek') {
+    return callOpenAICompat('DeepSeek', DEEPSEEK_URL, settings.deepseekApiKey, settings.summaryModel || 'deepseek-chat', messages, maxTokens);
+  }
   if (settings.aiProvider === 'gemini') return callGemini(messages, settings);
   return callAnthropic(messages, maxTokens, settings);
 }

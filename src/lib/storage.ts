@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   anthropicApiKey: '',
   openrouterApiKey: '',
   googleApiKey: '',
+  deepseekApiKey: '',
   activeThresholdMinutes: 30,
   dormantThresholdHours: 48,
   autoArchiveForgotten: false,

@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, memo, type CSSProperties } from 'react';
 import { useTabs } from '../hooks/useTabs';
 import { useContextSearch } from '../hooks/useContextSearch';
+import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
 import { getDomain, formatDuration } from '../lib/utils';
 import { classifySite, siteTypeColor, calcFocusScore } from '../services/distractionScore';
@@ -173,7 +174,7 @@ function TagDropdown({ url, urlTags, tagDefinitions, onToggle, onClose }: {
 
 // ─── Tab card ─────────────────────────────────────────────────────────────────
 
-function TabCard({ tab, onFocus, onArchive, onSummarize, hasSummaryEnabled,
+const TabCard = memo(function TabCard({ tab, onFocus, onArchive, onSummarize, hasSummaryEnabled,
   urlTags, tagDefinitions, onToggleTag, settings, secondsToday,
   note, onSaveNote, selected, onSelect, selectionMode }: {
   tab: TabRecord; onFocus: () => void; onArchive: () => void;
@@ -189,7 +190,7 @@ function TabCard({ tab, onFocus, onArchive, onSummarize, hasSummaryEnabled,
   const [showNote, setShowNote] = useState(false);
   const [noteInput, setNoteInput] = useState(note);
   const tabTags = urlTags[tab.url] ?? tab.tags;
-  const siteType = settings ? classifySite(tab.url, settings) : 'neutral';
+  const siteType = useMemo(() => settings ? classifySite(tab.url, settings) : 'neutral', [tab.url, settings]);
   const siteColor = siteTypeColor(siteType);
 
   return (
@@ -329,7 +330,7 @@ function TabCard({ tab, onFocus, onArchive, onSummarize, hasSummaryEnabled,
       </div>
     </div>
   );
-}
+});
 
 // ─── Archived card ────────────────────────────────────────────────────────────
 
@@ -349,7 +350,7 @@ function ArchivedCard({ tab, onDelete, onRestore, onEditTitle }: {
   return (
     <div
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => { setHovered(false); if (editing) commitEdit(); }}
+      onMouseLeave={() => setHovered(false)}
       style={{
         display: 'flex', alignItems: 'flex-start', gap: 10,
         padding: '9px 14px', borderBottom: '1px solid var(--border)',
@@ -478,8 +479,12 @@ function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
           });
           onClose();
         }}
-        style={{ ...chip('var(--forgotten)', true), width: '100%', padding: '5px 10px' }}
-      >Cerrar todas las duplicadas</button>
+        style={{
+          width: '100%', padding: '6px 10px', fontSize: 9, ...mono,
+          background: '#FF4A4A22', border: '1px solid #FF4A4A88',
+          borderRadius: 3, color: '#FF4A4A', cursor: 'pointer', letterSpacing: '0.05em',
+        }}
+      >⚠ Cerrar todas las duplicadas</button>
     </div>
   );
 }
@@ -682,7 +687,9 @@ function WorkspacesView({ workspaces, allTabs, onSelectWorkspace, onSave }: {
             {WORKSPACE_COLORS.map((c) => (
               <button key={c} onClick={() => setNewColor(c)} style={{
                 width: 18, height: 18, borderRadius: '50%', background: c,
-                border: `2px solid ${newColor === c ? '#fff' : 'transparent'}`, cursor: 'pointer',
+                border: `2px solid ${newColor === c ? 'var(--text-primary)' : 'transparent'}`,
+                outline: newColor === c ? `1px solid ${c}` : 'none',
+                cursor: 'pointer',
               }} />
             ))}
           </div>
@@ -978,6 +985,7 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; placeholder: string; la
   anthropic:  { model: 'claude-haiku-4-5-20251001',  placeholder: 'sk-ant-api03-…',  label: 'Anthropic API Key' },
   openrouter: { model: 'anthropic/claude-3-5-haiku', placeholder: 'sk-or-v1-…',      label: 'OpenRouter API Key' },
   gemini:     { model: 'gemini-2.0-flash-lite',      placeholder: 'AIza…',            label: 'Google AI API Key' },
+  deepseek:   { model: 'deepseek-chat',              placeholder: 'sk-…',             label: 'DeepSeek API Key' },
 };
 
 function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
@@ -1003,15 +1011,14 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
   const providerCfg = PROVIDER_DEFAULTS[provider]!;
 
   function activeKey() {
-    if (provider === 'openrouter') return settings.openrouterApiKey;
-    if (provider === 'gemini') return settings.googleApiKey;
-    return settings.anthropicApiKey;
+    return getApiKeyFor(provider as Settings['aiProvider'], settings);
   }
 
   function handleSaveKey() {
     if (!apiKey.trim()) return;
     const keyField = provider === 'openrouter' ? 'openrouterApiKey'
       : provider === 'gemini' ? 'googleApiKey'
+      : provider === 'deepseek' ? 'deepseekApiKey'
       : 'anthropicApiKey';
     const patch: Partial<Settings> = {
       aiProvider: provider as Settings['aiProvider'],
@@ -1069,11 +1076,16 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
           <div style={rowStyle}>
             <span style={labelStyle}>Proveedor AI</span>
             <div style={{ display: 'flex', gap: 6 }}>
-              <select value={provider} onChange={(e) => { setProvider(e.target.value as Settings['aiProvider']); }}
+              <select value={provider} onChange={(e) => {
+                const next = e.target.value as Settings['aiProvider'];
+                setProvider(next);
+                setModel(PROVIDER_DEFAULTS[next]!.model);
+              }}
                 style={{ ...selectStyle, flex: 1 }}>
                 <option value="anthropic">Anthropic</option>
                 <option value="openrouter">OpenRouter</option>
                 <option value="gemini">Google Gemini</option>
+                <option value="deepseek">DeepSeek</option>
               </select>
               <button onClick={() => onSave({ aiProvider: provider as Settings['aiProvider'], summaryModel: model })}
                 style={{ ...chip('var(--text-secondary)'), padding: '5px 10px' }}>SET</button>
@@ -1212,7 +1224,7 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button onClick={() => {
               const data = {
-                settings: { ...settings, anthropicApiKey: '', openrouterApiKey: '', googleApiKey: '' },
+                settings: { ...settings, anthropicApiKey: '', openrouterApiKey: '', googleApiKey: '', deepseekApiKey: '' },
                 tagDefinitions: [],
               };
               const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -1398,15 +1410,22 @@ function ClosedTabsView({ closedTabs, onRestore, onClear }: {
         closedTabs.map((t) => (
           <div key={t.id} style={{
             display: 'flex', alignItems: 'center', gap: 8, padding: '7px 14px',
-            borderBottom: '1px solid var(--border)',
+            borderBottom: '1px solid var(--border)', opacity: 0.75,
           }}>
             {t.favIconUrl
-              ? <img src={t.favIconUrl} width={12} height={12} style={{ borderRadius: 2, flexShrink: 0, opacity: 0.7 }}
+              ? <img src={t.favIconUrl} width={12} height={12} style={{ borderRadius: 2, flexShrink: 0, opacity: 0.5, filter: 'grayscale(60%)' }}
                   onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
               : <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--text-muted)', flexShrink: 0 }} />
             }
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="truncate" style={{ fontSize: 11, color: 'var(--text-primary)', fontWeight: 500 }}>{t.title}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 1 }}>
+                <div className="truncate" style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 500 }}>{t.title}</div>
+                <span style={{
+                  fontSize: 7, ...mono, padding: '1px 3px', borderRadius: 2, flexShrink: 0,
+                  background: 'var(--bg-elevated)', border: '1px solid var(--border)',
+                  color: 'var(--text-muted)', letterSpacing: '0.05em',
+                }}>×</span>
+              </div>
               <div className="truncate" style={{ fontSize: 8, ...mono, color: 'var(--text-muted)' }}>{t.url}</div>
             </div>
             <span style={{ fontSize: 8, ...mono, color: 'var(--text-muted)', flexShrink: 0 }}>
@@ -1462,11 +1481,7 @@ export default function App() {
     setSelectedIds(new Set());
   }
 
-  const activeKey = settings?.aiProvider === 'gemini'
-    ? settings?.googleApiKey
-    : settings?.aiProvider === 'openrouter'
-    ? settings?.openrouterApiKey
-    : settings?.anthropicApiKey;
+  const activeKey = settings ? getActiveApiKey(settings) : '';
   const hasSummaryEnabled = Boolean(activeKey && settings?.summaryEnabled);
 
   const { query, setQuery, filteredTabs, filteredArchived, isSearching, isAiMode } =
@@ -1482,7 +1497,7 @@ export default function App() {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!focusState?.active || !focusState.pomodoroEnabled) return;
-    const id = setInterval(() => setTick((n) => n + 1), 30_000);
+    const id = setInterval(() => setTick((n) => n + 1), 1_000);
     return () => clearInterval(id);
   }, [focusState]);
 
@@ -1501,7 +1516,7 @@ export default function App() {
   ];
 
   function requestSummary(tabId: number) {
-    chrome.runtime.sendMessage({ type: 'GENERATE_SUMMARY', tabId });
+    chrome.runtime.sendMessage({ type: 'GENERATE_SUMMARY', tabId }).catch(() => undefined);
   }
 
   if (loading) {

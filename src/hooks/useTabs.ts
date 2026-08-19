@@ -191,13 +191,13 @@ export function useTabs(): UseTabsReturn {
   }, [reload]);
 
   const syncNow = useCallback(() => {
-    chrome.runtime.sendMessage({ type: 'SYNC_NOW' });
+    chrome.runtime.sendMessage({ type: 'SYNC_NOW' }).catch(() => undefined);
   }, []);
 
   // ─── Feature 1: Duplicates ───────────────────────────────────────────────────
 
   const closeDuplicates = useCallback((keepId: number, closeIds: number[]) => {
-    chrome.runtime.sendMessage({ type: 'CLOSE_DUPLICATES', keepId, closeIds });
+    chrome.runtime.sendMessage({ type: 'CLOSE_DUPLICATES', keepId, closeIds }).catch(() => undefined);
   }, []);
 
   // ─── Feature 3: Workspaces ───────────────────────────────────────────────────
@@ -251,11 +251,11 @@ export function useTabs(): UseTabsReturn {
   // ─── Feature 6: Focus ────────────────────────────────────────────────────────
 
   const startFocus = useCallback((allowedTabIds: number[], durationMinutes: number, pomodoroEnabled: boolean) => {
-    chrome.runtime.sendMessage({ type: 'START_FOCUS', allowedTabIds, durationMinutes, pomodoroEnabled });
+    chrome.runtime.sendMessage({ type: 'START_FOCUS', allowedTabIds, durationMinutes, pomodoroEnabled }).catch(() => undefined);
   }, []);
 
   const endFocus = useCallback(() => {
-    chrome.runtime.sendMessage({ type: 'END_FOCUS' });
+    chrome.runtime.sendMessage({ type: 'END_FOCUS' }).catch(() => undefined);
   }, []);
 
   // ─── Feature 8: Notes ────────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ export function useTabs(): UseTabsReturn {
   // ─── Feature 10: Bulk archive ────────────────────────────────────────────────
 
   const bulkArchive = useCallback((tabIds: number[]) => {
-    chrome.runtime.sendMessage({ type: 'BULK_ARCHIVE', tabIds });
+    chrome.runtime.sendMessage({ type: 'BULK_ARCHIVE', tabIds }).catch(() => undefined);
   }, []);
 
   // ─── Feature 11: Edit archived title ────────────────────────────────────────
@@ -296,13 +296,15 @@ export function useTabs(): UseTabsReturn {
 
   const liveTabs = Object.values(allTabs);
 
-  const stats: TabStats = {
-    total:    liveTabs.length,
-    active:   liveTabs.filter((t) => t.status === 'active').length,
-    dormant:  liveTabs.filter((t) => t.status === 'dormant').length,
-    forgotten:liveTabs.filter((t) => t.status === 'forgotten').length,
-    archived: archivedTabs.length,
-  };
+  const stats: TabStats = (() => {
+    let active = 0, dormant = 0, forgotten = 0;
+    for (const t of liveTabs) {
+      if (t.status === 'active') active++;
+      else if (t.status === 'dormant') dormant++;
+      else if (t.status === 'forgotten') forgotten++;
+    }
+    return { total: liveTabs.length, active, dormant, forgotten, archived: archivedTabs.length };
+  })();
 
   // Status filter (workspaces/sessions/stats handled by App view switching)
   const statusFiltered =
@@ -317,7 +319,7 @@ export function useTabs(): UseTabsReturn {
     ? statusFiltered.filter((t) => {
         const domain = t.url ? new URL(t.url).hostname.replace(/^www\./, '') : '';
         const ws = workspaces.find((w) => w.id === workspaceFilter);
-        return ws?.domains.some((d) => domain === d || domain.endsWith(`.${d}`)) ?? false;
+        return ws?.domains.some((d) => domain === d || (d.includes('.') && domain.endsWith(`.${d}`))) ?? false;
       })
     : statusFiltered;
 

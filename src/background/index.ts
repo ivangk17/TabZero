@@ -11,7 +11,7 @@ import {
   upsertTabRecord,
 } from '../lib/storage';
 import { getDomain, todayString } from '../lib/utils';
-import { generateTabSummary } from '../lib/ai';
+import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
 import { matchWorkspace } from '../services/workspaceManager';
 import { accumulateTime, purgeOldEntries } from '../services/timerTracker';
@@ -59,7 +59,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         await archiveTab(record);
         chrome.tabs.remove(record.id).catch(() => undefined);
       }
-    });
+    }).catch(() => undefined);
   }
   if (info.menuItemId === 'tz-open') {
     chrome.action.openPopup().catch(() => undefined);
@@ -290,11 +290,7 @@ async function maybeSummarize(tabId: number): Promise<void> {
   if (summarizingTabs.has(tabId)) return;
 
   const storage = await getStorage();
-  const activeKey = storage.settings.aiProvider === 'gemini'
-    ? storage.settings.googleApiKey
-    : storage.settings.aiProvider === 'openrouter'
-    ? storage.settings.openrouterApiKey
-    : storage.settings.anthropicApiKey;
+  const activeKey = getActiveApiKey(storage.settings);
   if (!activeKey || !storage.settings.summaryEnabled) return;
   if (storage.tabs[tabId]?.summary) return;
 
@@ -315,7 +311,10 @@ async function maybeSummarize(tabId: number): Promise<void> {
     }
 
     const summary = await generateTabSummary(tab.title, tab.url, pageContent, storage.settings);
-    if (summary) await updateTabSummary(tabId, summary);
+    if (summary) {
+      const current = await getStorage();
+      if (current.tabs[tabId]) await updateTabSummary(tabId, summary);
+    }
   } finally {
     summarizingTabs.delete(tabId);
   }
@@ -407,8 +406,13 @@ chrome.runtime.onMessage.addListener(
         return true;
 
       case 'BULK_ARCHIVE':
+        if (!Array.isArray(message.tabIds) || message.tabIds.length > 500) {
+          sendResponse({ success: false });
+          return false;
+        }
         getStorage().then(async (s) => {
           for (const tabId of message.tabIds) {
+            if (typeof tabId !== 'number') continue;
             const tab = s.tabs[tabId];
             if (tab) {
               await archiveTab(tab);

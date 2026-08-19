@@ -31,6 +31,50 @@ export function creditableSeconds(startedAt: number, endsAt: number): number {
   return Math.floor(delta / 1000);
 }
 
+/**
+ * El día al que pertenece un instante, con la MISMA convención que
+ * `todayString()`: el corte es la medianoche UTC, no la local. Para un usuario
+ * en UTC-3 el día cambia a las 21:00 de su reloj.
+ *
+ * Se mantiene a propósito. Cambiarlo a hora local reetiquetaría en silencio
+ * cada entrada ya guardada y desalinearía `getTodayStats`. Si el día local es
+ * lo que se quiere, es un cambio aparte y con migración.
+ */
+export function dayOf(at: number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/**
+ * Parte un tramo acreditable en trozos por día, cada uno con su fecha.
+ *
+ * Una sesión que cruza la medianoche pertenece a dos días. Acreditarla entera
+ * al día de cierre le roba tiempo a uno y se lo regala al otro, y el gráfico
+ * diario nace torcido.
+ *
+ * El cap y el clamp los sigue aplicando `creditableSeconds`: si el tramo pasa
+ * el techo, se recorta por el principio y se acredita la cola.
+ */
+export function creditableSlices(
+  startedAt: number,
+  endsAt: number,
+): Array<{ date: string; seconds: number }> {
+  const total = creditableSeconds(startedAt, endsAt);
+  if (total < 1) return [];
+
+  const slices: Array<{ date: string; seconds: number }> = [];
+  let cursor = endsAt - total * 1000; // arranque efectivo, ya recortado por el cap
+
+  while (cursor < endsAt) {
+    const d = new Date(cursor);
+    const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+    const sliceEnd = Math.min(nextMidnight, endsAt);
+    const seconds = Math.floor((sliceEnd - cursor) / 1000);
+    if (seconds > 0) slices.push({ date: dayOf(cursor), seconds });
+    cursor = sliceEnd;
+  }
+  return slices;
+}
+
 /** A session without its clock: what a tab *would* be, if we started timing it. */
 export type SessionSeed = Omit<ActiveSession, 'startedAt'>;
 

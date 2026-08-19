@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTracker, creditableSeconds, GRACE_MS, isGapped } from './timerTracker';
+import { createTracker, creditableSeconds,
+  creditableSlices, GRACE_MS, isGapped } from './timerTracker';
 import type { ActiveSession } from '../types';
 
 const MIN = 60_000;
@@ -100,6 +101,55 @@ function harness() {
     total: () => credited.reduce((sum, c) => sum + c.seconds, 0),
   };
 }
+
+describe('creditableSlices', () => {
+  // Medianoche UTC del 2026-08-19, la misma convención que todayString().
+  const midnight = Date.UTC(2026, 7, 19);
+
+  it('deja una sesión de un solo día en un solo trozo', () => {
+    const start = midnight + 10 * 3600_000; // 10:00 UTC
+    expect(creditableSlices(start, start + 1800_000)).toEqual([
+      { date: '2026-08-19', seconds: 1800 },
+    ]);
+  });
+
+  it('parte la que cruza la medianoche y acredita cada lado a su día', () => {
+    const start = midnight - 600_000;          // 23:50 del 18
+    const end = midnight + 600_000;            // 00:10 del 19
+    expect(creditableSlices(start, end)).toEqual([
+      { date: '2026-08-18', seconds: 600 },
+      { date: '2026-08-19', seconds: 600 },
+    ]);
+  });
+
+  it('no pierde ni inventa tiempo al partir', () => {
+    const start = midnight - 3600_000;
+    const end = midnight + 7200_000;
+    const total = creditableSlices(start, end).reduce((a, s) => a + s.seconds, 0);
+    expect(total).toBe(creditableSeconds(start, end));
+  });
+
+  it('un tramo que arranca justo en la medianoche no genera un trozo vacío', () => {
+    const slices = creditableSlices(midnight, midnight + 60_000);
+    expect(slices).toEqual([{ date: '2026-08-19', seconds: 60 }]);
+  });
+
+  it('el cap de 8h recorta por el principio: se acredita la cola, no la cabeza', () => {
+    const end = midnight + 3600_000;           // 01:00 del 19
+    const start = end - 20 * 3600_000;         // 20h antes, muy por encima del cap
+    const slices = creditableSlices(start, end);
+    // 8h hacia atrás desde las 01:00 → 7h el día 18, 1h el 19.
+    expect(slices).toEqual([
+      { date: '2026-08-18', seconds: 7 * 3600 },
+      { date: '2026-08-19', seconds: 3600 },
+    ]);
+  });
+
+  it('descarta un tramo invertido o sub-segundo', () => {
+    expect(creditableSlices(midnight + 1000, midnight)).toEqual([]);
+    expect(creditableSlices(midnight, midnight + 500)).toEqual([]);
+  });
+});
 
 describe('createTracker', () => {
   it('1 — a stable session survives 45 heartbeats without restarting its clock', async () => {

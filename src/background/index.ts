@@ -13,14 +13,14 @@ import {
   updateTabSummary,
   upsertTabRecord,
 } from '../lib/storage';
-import { getDomain, isSiteBlocked, todayString } from '../lib/utils';
+import { getDomain, isSiteBlocked } from '../lib/utils';
 import { hasFocusPermission, hasSummaryPermission } from '../lib/permissions';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
 import { matchWorkspace } from '../services/workspaceManager';
 import { checkFocusTimer, endFocusSession } from '../services/focusMode';
-import { accumulateTime, createTracker, creditableSeconds, purgeOldEntries } from '../services/timerTracker';
+import { accumulateTime, createTracker, creditableSlices, purgeOldEntries } from '../services/timerTracker';
 import type { SessionSeed } from '../services/timerTracker';
 import type { BgMessage, FocusState, SummaryFailure, TabRecord } from '../types';
 
@@ -250,13 +250,16 @@ const tracker = createTracker({
   writeSession: saveActiveSession,
   writeLastSeen: saveLastSeenAt,
   credit: async (session, endsAt) => {
-    const seconds = creditableSeconds(session.startedAt, endsAt);
-    if (seconds < 1) return;
+    // Una sesión que cruza la medianoche se acredita partida: cada trozo a su
+    // propio día. Un solo write con todos los trozos ya aplicados.
+    const slices = creditableSlices(session.startedAt, endsAt);
+    if (slices.length === 0) return;
     const storage = await getStorage();
-    const purged = purgeOldEntries(storage.timeTracking);
-    // TODO: a session spanning midnight lands entirely on the closing day.
-    // Split the delta per day if the daily chart ever needs to be exact.
-    await saveTimeTracking(accumulateTime(purged, session.domain, seconds, todayString()));
+    let entries = purgeOldEntries(storage.timeTracking);
+    for (const slice of slices) {
+      entries = accumulateTime(entries, session.domain, slice.seconds, slice.date);
+    }
+    await saveTimeTracking(entries);
   },
 });
 

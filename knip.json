@@ -7,6 +7,10 @@
     "scripts/*.mjs"
   ],
   "project": [
-    "src/**/*.{ts,tsx}"
-  ]
+    "src/**/*.{ts,tsx}",
+    "!src/**/*.test.{ts,tsx}",
+    "!src/__characterization__/**"
+  ],
+  "vitest": false,
+  "ignoreExportsUsedInFile": true
 }

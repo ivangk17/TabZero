@@ -3,7 +3,6 @@ import { onStorageError, type StorageError, readAll } from '../lib/storage';
 import { toggleTag } from '../services/tagManager';
 import { createSession, SESSION_LIMIT } from '../services/sessionManager';
 import { getWorkspaceTabs } from '../services/workspaceManager';
-import { getDomain, matchesAnyDomain } from '../lib/utils';
 import type {
   ArchivedTab,
   BgMessage,
@@ -318,11 +317,11 @@ export function useTabs(): UseTabsReturn {
       : liveTabs.filter((t) => t.status === filter);
 
   // Workspace filter
+  // getWorkspaceTabs y no un match inline: es el mismo predicado y ya estaba
+  // escrito. La pertenencia a un workspace se calcula, nunca se lee de un campo
+  // guardado — un derivado persistido queda viejo apenas se editan los dominios.
   const workspaceFiltered = workspaceFilter
-    ? statusFiltered.filter((t) => {
-        const ws = workspaces.find((w) => w.id === workspaceFilter);
-        return ws ? matchesAnyDomain(getDomain(t.url), ws.domains) : false;
-      })
+    ? getWorkspaceTabs(statusFiltered, workspaceFilter, workspaces)
     : statusFiltered;
 
   // Tag filter

@@ -72,6 +72,18 @@ the install-time warning the permission work went out of its way to remove — s
 - `src/hooks/useTabs.ts` — main React hook. Loads all storage, exposes every operation. Listens to `chrome.storage.onChanged` for reactive updates.
 - `src/popup/App.tsx` — entire UI in one file. No CSS classes except utilities; all styling is inline with CSS variables.
 
+### Dead code
+`npm run deadcode` runs knip. Its config is tuned so that **an export whose only
+consumer is its own test gets reported** — with knip's defaults, test files count
+as consumers and that whole class stays invisible. That is how `matchWorkspace`
+survived after its last production caller was removed.
+
+Two settings do it: the vitest plugin is off (so `*.test.ts` are not auto-entries)
+and `ignoreExportsUsedInFile` is on (so a helper used inside its own file is not
+reported just because it is also exported for a test). Exports that exist only to
+support a test are tagged `@public` with a comment saying so — currently
+`MUTATOR_KEYS` and `NON_MUTATORS`.
+
 ### Storage layer
 `src/lib/storageCore.ts` holds the primitives; `src/lib/storage.ts` holds the
 typed mutators. Four rules the shape enforces, each with a test behind it:

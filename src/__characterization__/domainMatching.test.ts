@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { matchWorkspace, getWorkspaceTabs } from '../services/workspaceManager';
+import { getWorkspaceTabs } from '../services/workspaceManager';
 import {
   URL_CASES,
   impl1_matchWorkspace,
@@ -188,14 +188,10 @@ describe('las impls 2, 4 y 5 son idénticas', () => {
 describe('anclaje contra las implementaciones reales exportadas', () => {
   const DOMAIN_LISTS = [GITHUB, ['localhost'], ['extensions'], [''], ['github.com', 'notion.so']];
 
-  it('impl1 espejo === matchWorkspace real', () => {
-    for (const domains of DOMAIN_LISTS) {
-      for (const { url } of URL_CASES) {
-        const real = matchWorkspace(url, [makeWorkspace(domains)]) !== undefined;
-        expect(real).toBe(impl1_matchWorkspace(url, domains));
-      }
-    }
-  });
+  // El anclaje de impl1 se fue con matchWorkspace: la función se borró al sacar
+  // TabRecord.workspaceId, que era su único consumidor. El espejo
+  // impl1_matchWorkspace se queda porque documenta la semántica que la Fase 2
+  // eligió, pero ya no hay implementación real contra la cual compararlo.
 
   it('impl2 real ya NO matchea todo cuando la lista trae un dominio vacío', () => {
     // Fase 2: getWorkspaceTabs pasó a matchesAnyDomain, que descarta el patrón

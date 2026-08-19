@@ -1,11 +1,6 @@
 import type { TabRecord, Workspace } from '../types';
 import { getDomain, matchesAnyDomain } from '../lib/utils';
 
-export function matchWorkspace(url: string, workspaces: Workspace[]): string | undefined {
-  const domain = getDomain(url);
-  return workspaces.find((ws) => matchesAnyDomain(domain, ws.domains))?.id;
-}
-
 export function getWorkspaceTabs(
   tabs: TabRecord[],
   workspaceId: string,

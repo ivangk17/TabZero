@@ -33,7 +33,6 @@ import { sameTabMap } from './tabDiff';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
-import { matchWorkspace } from '../services/workspaceManager';
 import { checkFocusTimer, endFocusSession } from './focusSession';
 import { accumulateTime, createTracker, creditableSlices, purgeOldEntries } from '../services/timerTracker';
 import type { SessionSeed } from '../services/timerTracker';
@@ -369,9 +368,7 @@ async function syncAllTabs(): Promise<void> {
       summary:     storage.tabs[ct.id]?.summary,
       summaryError: storage.tabs[ct.id]?.summaryError,
       pinned:      ct.pinned,
-      groupId:     ct.groupId,
       tags:        storage.urlTags[ct.url ?? ''] ?? storage.tabs[ct.id]?.tags ?? [],
-      workspaceId: matchWorkspace(ct.url ?? '', storage.workspaces),
     };
   }
 
@@ -441,9 +438,7 @@ async function refreshTabRecord(tabId: number): Promise<void> {
     summary:     existing?.summary,
     summaryError: existing?.summaryError,
     pinned:      ct.pinned,
-    groupId:     ct.groupId,
     tags:        storage.urlTags[ct.url ?? ''] ?? existing?.tags ?? [],
-    workspaceId: matchWorkspace(ct.url ?? '', storage.workspaces),
   });
 }
 

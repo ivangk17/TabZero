@@ -363,6 +363,9 @@ export function pushClosedTab(tab: { title: string; url: string; favIconUrl?: st
 /**
  * Qué keys escribe cada mutador exportado.
  *
+ * @public — lo consume storage.partition.test.ts y nadie más. No es código
+ * muerto: es la declaración contra la que ese test verifica la partición.
+ *
  * No es documentación: `storage.partition.test.ts` la usa para verificar que
  * ningún archivo del popup importe un mutador de keys del background, y que
  * ningún export de este módulo quede sin clasificar. Agregar un mutador y
@@ -394,7 +397,11 @@ export const MUTATOR_KEYS = {
   write:                  [],  // genérica: el chequeo lo hace en runtime
 } as const satisfies Record<string, readonly StorageKey[]>;
 
-/** Exports de este módulo que no escriben nada. */
+/**
+ * Exports de este módulo que no escriben nada.
+ *
+ * @public — igual que MUTATOR_KEYS: sólo lo lee el test de partición.
+ */
 export const NON_MUTATORS = [
   'DEFAULT_SETTINGS', 'ARCHIVE_WARN_RATIO',
   'readKeys', 'readKey', 'readAll', 'getStorageUsage',

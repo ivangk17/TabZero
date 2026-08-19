@@ -19,7 +19,6 @@ export function sameTabMap(a: Record<number, TabRecord>, b: Record<number, TabRe
       x.title !== y.title || x.url !== y.url || x.status !== y.status ||
       x.lastAccessed !== y.lastAccessed || x.pinned !== y.pinned ||
       x.favIconUrl !== y.favIconUrl || x.windowId !== y.windowId ||
-      x.groupId !== y.groupId || x.workspaceId !== y.workspaceId ||
       x.summary !== y.summary || x.summaryError !== y.summaryError ||
       x.visitCount !== y.visitCount ||
       x.tags.length !== y.tags.length || x.tags.some((t, i) => t !== y.tags[i])

@@ -25,9 +25,7 @@ export interface TabRecord {
   /** Por qué no se pudo resumir. Excluyente con `summary`. */
   summaryError?: SummaryFailure;
   pinned: boolean;
-  groupId?: number;
   tags: string[];
-  workspaceId?: string;
 }
 
 // ─── Archived tab ────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusState, Settings } from '../types';
-import { isSiteBlocked } from './utils';
+import { isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain } from './utils';
 
 const focus = (allowedUrls: string[] = []): FocusState => ({
   active: true,
@@ -50,5 +50,86 @@ describe('isSiteBlocked', () => {
     expect(isSiteBlocked(url, focus(), settings([]))).toBe(false);
     expect(isSiteBlocked(url, focus(), settings(['  YouTube.com  ']))).toBe(true);
     expect(isSiteBlocked(url, focus(), settings(['']))).toBe(false);
+  });
+});
+
+// ─── El matcher unificado (Fase 2) ───────────────────────────────────────────
+
+describe('matchesDomain', () => {
+  it('acepta el dominio exacto y sus subdominios', () => {
+    expect(matchesDomain('youtube.com', 'youtube.com')).toBe(true);
+    expect(matchesDomain('m.youtube.com', 'youtube.com')).toBe(true);
+    expect(matchesDomain('music.m.youtube.com', 'youtube.com')).toBe(true);
+  });
+
+  it('rechaza el sufijo falso sin punto: evil-youtube.com no es YouTube', () => {
+    expect(matchesDomain('evil-youtube.com', 'youtube.com')).toBe(false);
+    expect(matchesDomain('notyoutube.com', 'youtube.com')).toBe(false);
+  });
+
+  it('rechaza el sufijo falso por subdominio: youtube.com.evil.net es evil.net', () => {
+    expect(matchesDomain('youtube.com.evil.net', 'youtube.com')).toBe(false);
+    expect(matchesDomain('github.com.phishing.net', 'github.com')).toBe(false);
+  });
+
+  it('rechaza la subcadena en el medio, que es lo que rompía .includes()', () => {
+    expect(matchesDomain('citrix.com', 'x.com')).toBe(false);
+    expect(matchesDomain('linux.com', 'x.com')).toBe(false);
+    expect(matchesDomain('mygithub.com', 'github.com')).toBe(false);
+  });
+
+  it('anda con dominios de un solo label, que la guarda d.includes(".") rompía', () => {
+    expect(matchesDomain('localhost', 'localhost')).toBe(true);
+    expect(matchesDomain('sub.localhost', 'localhost')).toBe(true);
+    expect(matchesDomain('notlocalhost.com', 'localhost')).toBe(false);
+  });
+
+  it('normaliza el patrón: espacios, mayúsculas y www', () => {
+    expect(matchesDomain('youtube.com', '  YouTube.COM ')).toBe(true);
+    expect(matchesDomain('youtube.com', 'www.youtube.com')).toBe(true);
+  });
+
+  it('un patrón o un host vacío nunca matchean', () => {
+    expect(matchesDomain('youtube.com', '')).toBe(false);
+    expect(matchesDomain('youtube.com', '   ')).toBe(false);
+    expect(matchesDomain('', 'youtube.com')).toBe(false);
+    expect(matchesDomain('', '')).toBe(false);
+  });
+});
+
+describe('matchesAnyDomain', () => {
+  const LISTA = ['youtube.com', 'x.com', 'localhost'];
+
+  it('alcanza con que matchee uno', () => {
+    expect(matchesAnyDomain('m.youtube.com', LISTA)).toBe(true);
+    expect(matchesAnyDomain('sub.localhost', LISTA)).toBe(true);
+  });
+
+  it('los sufijos falsos no entran por ninguno de la lista', () => {
+    expect(matchesAnyDomain('youtube.com.evil.net', LISTA)).toBe(false);
+    expect(matchesAnyDomain('evil-youtube.com', LISTA)).toBe(false);
+    expect(matchesAnyDomain('citrix.com', LISTA)).toBe(false);
+  });
+
+  it('una lista vacía, o con un patrón vacío, no matchea nada', () => {
+    expect(matchesAnyDomain('youtube.com', [])).toBe(false);
+    expect(matchesAnyDomain('youtube.com', [''])).toBe(false);
+  });
+});
+
+describe('isTrackableUrl', () => {
+  it('acepta http y https', () => {
+    expect(isTrackableUrl('https://github.com/a')).toBe(true);
+    expect(isTrackableUrl('http://localhost:3000/')).toBe(true);
+  });
+
+  it('rechaza los esquemas donde la extensión no puede operar', () => {
+    // chrome://extensions parsea con hostname "extensions": sin este filtro, un
+    // patrón de un solo label llamado "extensions" capturaría las internas.
+    expect(isTrackableUrl('chrome://extensions')).toBe(false);
+    expect(isTrackableUrl('chrome-extension://abcdef/popup.html')).toBe(false);
+    expect(isTrackableUrl('about:blank')).toBe(false);
+    expect(isTrackableUrl('file:///D:/algo.html')).toBe(false);
+    expect(isTrackableUrl('')).toBe(false);
   });
 });

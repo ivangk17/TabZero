@@ -13,6 +13,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../lib/storage';
 import { classifySite } from '../services/distractionScore';
+import { classifyDomain } from '../lib/classifier';
+import { isSiteBlocked } from '../lib/utils';
 import { getWeeklyStatsWithClassification } from '../services/timerTracker';
 import {
   DOMAIN_CASES,
@@ -43,6 +45,10 @@ describe('matriz de clasificación con las listas por defecto', () => {
     'localhost':                 ['productive', 'productive', 'neutral',     'neutral'],
     'colisión localhost':        ['productive', 'productive', 'neutral',     'neutral'],
     'dominio vacío':             ['neutral',    'neutral',    'neutral',     'neutral'],
+    // substring encuentra "youtube.com" adentro de los dos y los marca como
+    // distracción; exacto/sufijo no. La impl 3 es la única que acierta.
+    'sufijo falso (subdominio)': ['distraction','distraction','neutral',     'distraction'],
+    'sufijo falso (sin punto)':  ['distraction','distraction','neutral',     'distraction'],
   };
 
   for (const { label, domain } of DOMAIN_CASES) {
@@ -128,24 +134,92 @@ describe('normalización de www', () => {
 
 // ─── Anclaje contra el código de producción real ───────────────────────────
 
-describe('anclaje contra las implementaciones reales', () => {
-  it('impl1 espejo === classifySite real', () => {
+describe('semántica UNIFICADA — exacto o sufijo, distracción gana', () => {
+  // Fase 2: classifySite y el clasificador inline de getWeeklyStatsWithClassification
+  // se unificaron en lib/classifier.ts sobre matchesDomain (exacto o sufijo).
+  // Antes las dos usaban .includes(), que no entiende la estructura del dominio.
+  const UNIFIED: Record<string, SiteType> = {
+    'productivo exacto':          'productive',  // sin cambio
+    'subdominio productivo':      'productive',  // sin cambio: el sufijo ya lo cubría
+    'prefijo ajeno':              'neutral',     // CAMBIA: mygithub.com no es github.com
+    'phishing con sufijo':        'neutral',     // CAMBIA: el registrable es phishing.net
+    'distractor exacto':          'distraction', // sin cambio
+    'prefijo ajeno distractor':   'neutral',     // CAMBIA: notyoutube.com no es youtube.com
+    'subdominio distractor':      'distraction', // sin cambio
+    'colisión con x.com (1)':     'neutral',     // CAMBIA: citrix.com terminaba en "x.com"
+    'colisión con x.com (2)':     'neutral',     // CAMBIA: linux.com, igual
+    'localhost':                  'productive',  // sin cambio: un solo label sigue andando
+    'colisión localhost':         'neutral',     // CAMBIA: notlocalhost.com no es localhost
+    'dominio vacío':              'neutral',     // sin cambio
+    'sufijo falso (subdominio)':  'neutral',     // CAMBIA: youtube.com.evil.net → evil.net
+    'sufijo falso (sin punto)':   'neutral',     // CAMBIA: falta el punto, no es subdominio
+  };
+
+  // Los 8 casos donde la semántica nueva difiere de la vieja. Todos en la misma
+  // dirección: dejan de clasificarse. Ninguno pierde una clasificación correcta.
+  const CAMBIAN = new Set([
+    'prefijo ajeno', 'phishing con sufijo', 'prefijo ajeno distractor',
+    'colisión con x.com (1)', 'colisión con x.com (2)', 'colisión localhost',
+    'sufijo falso (subdominio)', 'sufijo falso (sin punto)',
+  ]);
+
+  for (const { label, domain } of DOMAIN_CASES) {
+    it(`${label} → ${UNIFIED[label]}`, () => {
+      expect(classifySite(urlFor(domain), S)).toBe(UNIFIED[label]);
+    });
+  }
+
+  it('classifyDomain y classifySite coinciden: la misma función por dos puertas', () => {
     for (const { domain } of DOMAIN_CASES) {
-      expect(classifySite(urlFor(domain), S)).toBe(impl1_classifySite(urlFor(domain), S));
+      expect(classifyDomain(domain, S)).toBe(classifySite(urlFor(domain), S));
     }
   });
 
-  it('impl2 espejo === el clasificador inline de getWeeklyStatsWithClassification', () => {
+  it('getWeeklyStatsWithClassification usa la misma clasificación, no una copia', () => {
     const today = new Date().toISOString().slice(0, 10);
-    for (const { domain } of DOMAIN_CASES) {
-      const week = getWeeklyStatsWithClassification(
-        [{ domain, seconds: 100, date: today }],
-        S
-      );
+    for (const { label, domain } of DOMAIN_CASES) {
+      const week = getWeeklyStatsWithClassification([{ domain, seconds: 100, date: today }], S);
       const day = week[week.length - 1]!;
-      const realBucket: SiteType =
+      const bucket: SiteType =
         day.productive === 100 ? 'productive' : day.distraction === 100 ? 'distraction' : 'neutral';
-      expect(realBucket).toBe(impl2_timerTrackerInline(domain, S));
+      expect(bucket, label).toBe(UNIFIED[label]);
     }
+  });
+
+  it('la divergencia con la semántica vieja es exactamente la documentada', () => {
+    for (const { label, domain } of DOMAIN_CASES) {
+      const antes = impl1_classifySite(urlFor(domain), S);
+      const ahora = classifySite(urlFor(domain), S);
+      expect(ahora !== antes, `${label}: ${antes} → ${ahora}`).toBe(CAMBIAN.has(label));
+    }
+  });
+
+  it('sólo se pierden clasificaciones incorrectas, nunca una correcta', () => {
+    for (const { label } of DOMAIN_CASES) {
+      if (!CAMBIAN.has(label)) continue;
+      expect(UNIFIED[label], label).toBe('neutral');
+    }
+  });
+});
+
+describe('precedencia: un dominio en las dos listas', () => {
+  // Decisión de Fase 2. Antes productivo ganaba en classifySite mientras el
+  // bloqueo de Focus ignoraba productiveSites: la UI decía verde y el overlay
+  // igual tapaba la pantalla. Ahora hay una sola regla y gana distracción.
+  //
+  // Los dos errores no cuestan lo mismo: clasificar de más como distracción es
+  // un color equivocado, visible y explicable; clasificar de más como productivo
+  // apagaría el bloqueo en silencio. Se elige el error que se ve.
+  const AMBOS = { ...S, productiveSites: ['youtube.com'], distractionSites: ['youtube.com'] };
+
+  it('gana distracción', () => {
+    expect(classifySite('https://youtube.com/watch', AMBOS)).toBe('distraction');
+  });
+
+  it('coincide con lo que hace isSiteBlocked, que nunca miró productiveSites', () => {
+    const focus = { active: true, phase: 'active' as const, allowedUrls: [], savedTabUrls: [],
+                    startedAt: 0, durationMinutes: 25, pomodoroEnabled: false };
+    expect(isSiteBlocked('https://youtube.com/watch', focus, AMBOS)).toBe(true);
+    expect(classifySite('https://youtube.com/watch', AMBOS)).toBe('distraction');
   });
 });

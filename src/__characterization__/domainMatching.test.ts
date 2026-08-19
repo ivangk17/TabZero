@@ -79,6 +79,10 @@ describe('los 11 casos requeridos, dominio de workspace = "github.com"', () => {
     'URL vacía':              ['false', 'false', 'false',            'false', 'false'],
     'URL inválida':           ['false', 'false', 'THROW:TypeError',  'false', 'false'],
     'chrome-extension://':    ['false', 'false', 'false',            'false', 'false'],
+    // Ninguna implementación cae: el punto de `.\${d}` es lo que separa un
+    // subdominio real de un sufijo casual, y el exacto descarta el resto.
+    'sufijo falso (subdominio)': ['false', 'false', 'false',         'false', 'false'],
+    'sufijo falso (sin punto)':  ['false', 'false', 'false',         'false', 'false'],
   };
 
   for (const { label, url } of URL_CASES) {
@@ -193,12 +197,26 @@ describe('anclaje contra las implementaciones reales exportadas', () => {
     }
   });
 
-  it('impl2 espejo === getWorkspaceTabs real', () => {
-    for (const domains of DOMAIN_LISTS) {
+  it('impl2 real ya NO matchea todo cuando la lista trae un dominio vacío', () => {
+    // Fase 2: getWorkspaceTabs pasó a matchesAnyDomain, que descarta el patrón
+    // vacío. El espejo no tenía esa guarda, así que con [''] matcheaba toda URL
+    // que no parsea — about:blank, file://, la inválida — porque getDomain
+    // devuelve '' y '' === '' da true.
+    //
+    // La guarda venía de la impl 1 y ahora la tienen las cinco. Es la única
+    // defensa si entra un '' por importación o edición manual del storage.
+    const ws = makeWorkspace(['']);
+    for (const { url } of URL_CASES) {
+      expect(getWorkspaceTabs([makeTab(url)], ws.id, [ws]).length > 0).toBe(false);
+    }
+  });
+
+  it('con listas sin dominio vacío, real y espejo siguen coincidiendo', () => {
+    for (const domains of DOMAIN_LISTS.filter((d) => !d.includes(''))) {
       for (const { url } of URL_CASES) {
         const ws = makeWorkspace(domains);
         const real = getWorkspaceTabs([makeTab(url)], ws.id, [ws]).length > 0;
-        expect(real).toBe(impl2_getWorkspaceTabs(url, domains));
+        expect(real, `${domains} / ${url}`).toBe(impl2_getWorkspaceTabs(url, domains));
       }
     }
   });

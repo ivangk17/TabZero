@@ -144,4 +144,9 @@ export const URL_CASES: Array<{ label: string; url: string }> = [
   { label: 'URL vacía',             url: '' },
   { label: 'URL inválida',          url: 'no-es-una-url' },
   { label: 'chrome-extension://',   url: 'chrome-extension://abcdefghijklmnop/popup.html' },
+  // Los dos ataques contra un matcher laxo. Acá las cinco impls ya acertaban:
+  // el matching de dominio siempre fue exacto/sufijo. Se agregan para que quede
+  // fijado, porque es la propiedad que la Fase 2 extiende a la clasificación.
+  { label: 'sufijo falso (subdominio)', url: 'https://github.com.evil.net/x' },
+  { label: 'sufijo falso (sin punto)',  url: 'https://evil-github.com/x' },
 ];

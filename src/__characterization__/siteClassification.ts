@@ -124,4 +124,9 @@ export const DOMAIN_CASES: Array<{ label: string; domain: string }> = [
   { label: 'localhost',                domain: 'localhost' },
   { label: 'colisión localhost',       domain: 'notlocalhost.com' },
   { label: 'dominio vacío',            domain: '' },
+  // Los dos ataques clásicos contra un matcher que no entiende la estructura
+  // del dominio. El registrable es evil.net en el primero y evil-youtube.com
+  // en el segundo: ninguno tiene nada que ver con YouTube.
+  { label: 'sufijo falso (subdominio)', domain: 'youtube.com.evil.net' },
+  { label: 'sufijo falso (sin punto)',  domain: 'evil-youtube.com' },
 ];

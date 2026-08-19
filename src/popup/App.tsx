@@ -3,7 +3,7 @@ import { useTabs } from '../hooks/useTabs';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
-import { getDomain, formatDuration } from '../lib/utils';
+import { getDomain, formatDuration, matchesAnyDomain } from '../lib/utils';
 import { classifySite, siteTypeColor, calcFocusScore } from '../services/distractionScore';
 import { findTagDef, TAG_COLORS, createTagDef } from '../services/tagManager';
 import { exportSessionAsJson, formatSessionDate } from '../services/sessionManager';
@@ -536,7 +536,7 @@ function FocusModal({ allTabs, workspaces, onStart, onClose }: {
       allTabs
         .filter((t) => {
           const d = getDomain(t.url);
-          return ws.domains.some((dom) => d === dom || d.endsWith(`.${dom}`));
+          return matchesAnyDomain(d, ws.domains);
         })
         .map((t) => t.id)
     );
@@ -653,7 +653,7 @@ function WorkspacesView({ workspaces, allTabs, onSelectWorkspace, onSave }: {
   function getCount(ws: Workspace) {
     return allTabs.filter((t) => {
       const d = getDomain(t.url);
-      return ws.domains.some((dom) => d === dom || d.endsWith(`.${dom}`));
+      return matchesAnyDomain(d, ws.domains);
     }).length;
   }
 
@@ -690,7 +690,7 @@ function WorkspacesView({ workspaces, allTabs, onSelectWorkspace, onSave }: {
   // open tabs not yet in this workspace
   function unassignedDomains(ws: Workspace) {
     const unique = [...new Set(allTabs.map((t) => getDomain(t.url)).filter(Boolean))];
-    return unique.filter((d) => !ws.domains.some((dom) => d === dom || d.endsWith(`.${dom}`)));
+    return unique.filter((d) => !matchesAnyDomain(d, ws.domains));
   }
 
   return (
@@ -736,7 +736,7 @@ function WorkspacesView({ workspaces, allTabs, onSelectWorkspace, onSave }: {
         const isEditing = editingId === ws.id;
         const preview = allTabs.filter((t) => {
           const d = getDomain(t.url);
-          return ws.domains.some((dom) => d === dom || d.endsWith(`.${dom}`));
+          return matchesAnyDomain(d, ws.domains);
         }).slice(0, 3);
 
         return (

@@ -1,15 +1,10 @@
 import type { Settings, TabRecord } from '../types';
-import { getDomain } from '../lib/utils';
+import { classifySite, type SiteType } from '../lib/classifier';
 
-export type SiteType = 'productive' | 'distraction' | 'neutral';
-
-export function classifySite(url: string, settings: Settings): SiteType {
-  const domain = getDomain(url);
-  if (!domain) return 'neutral';
-  if (settings.productiveSites.some((s) => domain.includes(s))) return 'productive';
-  if (settings.distractionSites.some((s) => domain.includes(s))) return 'distraction';
-  return 'neutral';
-}
+// La clasificación vive en lib/classifier.ts. Se reexporta para no reescribir
+// cada import, pero acá no queda ninguna copia del predicado.
+export { classifySite };
+export type { SiteType };
 
 export function calcDistractionScore(tabs: TabRecord[], settings: Settings): number {
   if (tabs.length === 0) return 0;

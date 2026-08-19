@@ -15,6 +15,46 @@ export function todayString(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/**
+ * ¿`host` es exactamente `pattern` o un subdominio suyo?
+ *
+ * Exacto-o-sufijo, nunca substring. `.includes()` no entiende la estructura del
+ * dominio: `citrix.com` contiene `x.com`, `github.com.phishing.net` contiene
+ * `github.com`, y `evil-youtube.com` termina en `youtube.com` sin el punto.
+ * Ninguno de los tres tiene nada que ver con el sitio que dice la lista.
+ *
+ * El punto en `.${d}` es lo que separa un subdominio real de un sufijo
+ * casual, y por eso el sufijo se compara con el punto incluido y no sin él.
+ *
+ * Los patrones se normalizan acá y no en el borde: vienen de un campo de texto
+ * de settings, así que " YouTube.com " y "www.youtube.com" son entradas
+ * corrientes, no casos raros.
+ */
+export function matchesDomain(host: string, pattern: string): boolean {
+  const d = pattern.trim().toLowerCase().replace(/^www\./, '');
+  // Un patrón vacío matchearía todo con endsWith. Única defensa si entra un ''
+  // por importación o por edición manual del storage.
+  if (!d || !host) return false;
+  return host === d || host.endsWith(`.${d}`);
+}
+
+/** ¿Alguno de los patrones matchea el host? */
+export function matchesAnyDomain(host: string, patterns: string[]): boolean {
+  return patterns.some((p) => matchesDomain(host, p));
+}
+
+/**
+ * URLs sobre las que la extensión puede operar: inyectar, cronometrar, resumir.
+ *
+ * Deja afuera chrome://, chrome-extension://, about: y file:. No es cosmético:
+ * `new URL('chrome://extensions').hostname` devuelve `'extensions'`, así que un
+ * patrón de un solo label llamado `extensions` capturaría las páginas internas
+ * de Chrome.
+ */
+export function isTrackableUrl(url: string): boolean {
+  return /^https?:/i.test(url);
+}
+
 /** Format seconds as "Xh Ym" or "Ym" or "Xs". */
 export function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -38,11 +78,5 @@ export function isSiteBlocked(url: string, focusState: FocusState, settings: Set
   // An explicitly allowed URL stays reachable even on a distraction domain.
   if (focusState.allowedUrls.includes(url)) return false;
 
-  const host = getDomain(url);
-  if (!host) return false;
-
-  return settings.distractionSites.some((site) => {
-    const domain = site.trim().toLowerCase().replace(/^www\./, '');
-    return domain !== '' && (host === domain || host.endsWith(`.${domain}`));
-  });
+  return matchesAnyDomain(getDomain(url), settings.distractionSites);
 }

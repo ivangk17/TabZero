@@ -1,12 +1,9 @@
 import type { TabRecord, Workspace } from '../types';
-import { getDomain } from '../lib/utils';
+import { getDomain, matchesAnyDomain } from '../lib/utils';
 
 export function matchWorkspace(url: string, workspaces: Workspace[]): string | undefined {
   const domain = getDomain(url);
-  if (!domain) return undefined;
-  return workspaces.find((ws) =>
-    ws.domains.some((d) => domain === d || domain.endsWith(`.${d}`))
-  )?.id;
+  return workspaces.find((ws) => matchesAnyDomain(domain, ws.domains))?.id;
 }
 
 export function getWorkspaceTabs(
@@ -16,10 +13,7 @@ export function getWorkspaceTabs(
 ): TabRecord[] {
   const ws = workspaces.find((w) => w.id === workspaceId);
   if (!ws) return [];
-  return tabs.filter((t) => {
-    const domain = getDomain(t.url);
-    return ws.domains.some((d) => domain === d || domain.endsWith(`.${d}`));
-  });
+  return tabs.filter((t) => matchesAnyDomain(getDomain(t.url), ws.domains));
 }
 
 export function suggestWorkspaces(

@@ -17,6 +17,7 @@ import {
 import { toggleTag } from '../services/tagManager';
 import { createSession, SESSION_LIMIT } from '../services/sessionManager';
 import { getWorkspaceTabs } from '../services/workspaceManager';
+import { getDomain, matchesAnyDomain } from '../lib/utils';
 import type {
   ArchivedTab,
   ClosedTab,
@@ -317,9 +318,8 @@ export function useTabs(): UseTabsReturn {
   // Workspace filter
   const workspaceFiltered = workspaceFilter
     ? statusFiltered.filter((t) => {
-        const domain = t.url ? new URL(t.url).hostname.replace(/^www\./, '') : '';
         const ws = workspaces.find((w) => w.id === workspaceFilter);
-        return ws?.domains.some((d) => domain === d || (d.includes('.') && domain.endsWith(`.${d}`))) ?? false;
+        return ws ? matchesAnyDomain(getDomain(t.url), ws.domains) : false;
       })
     : statusFiltered;
 

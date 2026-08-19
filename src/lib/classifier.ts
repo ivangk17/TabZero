@@ -1,4 +1,5 @@
 import type { Settings, TabStatus } from '../types';
+import { getDomain, matchesAnyDomain } from './utils';
 
 /** Classify a tab based on its last access timestamp and user thresholds. */
 export function classifyTab(lastAccessed: number, settings: Settings): TabStatus {
@@ -39,4 +40,39 @@ export function formatLastAccessed(ts: number): string {
 /** Label for the status, formatted for display. */
 export function statusLabel(status: TabStatus): string {
   return status.toUpperCase();
+}
+
+// ─── Clasificación productivo / distracción ──────────────────────────────────
+
+export type SiteType = 'productive' | 'distraction' | 'neutral';
+
+/**
+ * Clasifica un host ya extraído contra las listas de settings.
+ *
+ * Punto único: antes vivía duplicada en classifySite (sobre URL) y en
+ * getWeeklyStatsWithClassification (sobre dominio), las dos con `.includes()`.
+ *
+ * PRECEDENCIA: distracción gana sobre productivo.
+ *
+ * Un dominio en las dos listas es una contradicción de configuración y hay que
+ * resolverla para algún lado. Los dos errores no cuestan lo mismo. Clasificar
+ * de más como distracción cuesta un color equivocado y un puntaje de foco más
+ * bajo: se ve y se explica solo. Clasificar de más como productivo apaga el
+ * bloqueo de Focus sobre ese dominio, en silencio y justo cuando el usuario
+ * pidió que lo protegieran.
+ *
+ * Se elige el error visible. Además deja el bloqueo igual que antes de unificar
+ * — isSiteBlocked nunca miró productiveSites — así que ninguna configuración de
+ * Focus se debilita sola al actualizar.
+ */
+export function classifyDomain(host: string, settings: Settings): SiteType {
+  if (!host) return 'neutral';
+  if (matchesAnyDomain(host, settings.distractionSites)) return 'distraction';
+  if (matchesAnyDomain(host, settings.productiveSites)) return 'productive';
+  return 'neutral';
+}
+
+/** Igual que classifyDomain, entrando por URL. */
+export function classifySite(url: string, settings: Settings): SiteType {
+  return classifyDomain(getDomain(url), settings);
 }

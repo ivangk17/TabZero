@@ -1,5 +1,6 @@
 import type { ActiveSession, Settings, TimeEntry } from '../types';
 import { getDomain, todayString, formatDuration } from '../lib/utils';
+import { classifyDomain } from '../lib/classifier';
 
 export { formatDuration };
 
@@ -253,8 +254,11 @@ export function getWeeklyStatsWithClassification(
     const dayEntries = entries.filter((e) => e.date === date);
     let productive = 0, distraction = 0, neutral = 0;
     for (const e of dayEntries) {
-      if (settings.productiveSites.some((s) => e.domain.includes(s))) productive += e.seconds;
-      else if (settings.distractionSites.some((s) => e.domain.includes(s))) distraction += e.seconds;
+      // e.domain ya es un host, así que entra por classifyDomain y no por
+      // classifySite: pasarlo por getDomain otra vez daría '' y todo neutral.
+      const type = classifyDomain(e.domain, settings);
+      if (type === 'productive') productive += e.seconds;
+      else if (type === 'distraction') distraction += e.seconds;
       else neutral += e.seconds;
     }
     return { date, productive, distraction, neutral };

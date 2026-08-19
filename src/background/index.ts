@@ -13,7 +13,7 @@ import {
   updateTabSummary,
   upsertTabRecord,
 } from '../lib/storage';
-import { getDomain, isSiteBlocked } from '../lib/utils';
+import { getDomain, isSiteBlocked, isTrackableUrl } from '../lib/utils';
 import { hasFocusPermission, hasSummaryPermission } from '../lib/permissions';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
@@ -87,7 +87,7 @@ void enforceFocusPermission();
  * only comes down if we take it down.
  */
 async function enforceOnTab(tabId: number, url: string | undefined): Promise<void> {
-  if (!url || !/^https?:/.test(url)) return;
+  if (!url || !isTrackableUrl(url)) return;
   if (!(await isFocusActive())) return;
 
   const { focusState, settings } = await getStorage();
@@ -220,7 +220,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 /** A session descriptor for a tab, or null if the tab is not creditable. */
 function sessionFor(tab: chrome.tabs.Tab | null | undefined): SessionSeed | null {
   const url = tab?.url ?? '';
-  if (!tab?.id || !/^https?:/.test(url)) return null; // chrome://, extensions, blank
+  if (!tab?.id || !isTrackableUrl(url)) return null;
   const domain = getDomain(url);
   return domain ? { tabId: tab.id, url, domain } : null;
 }
@@ -417,7 +417,7 @@ async function readPageText(
   tabId: number,
   url: string,
 ): Promise<{ text: string } | { error: SummaryFailure }> {
-  if (!/^https?:/.test(url)) return { error: 'not-injectable' };
+  if (!isTrackableUrl(url)) return { error: 'not-injectable' };
   if (!(await hasSummaryPermission())) return { error: 'no-permission' };
 
   try {

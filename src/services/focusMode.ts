@@ -71,7 +71,7 @@ async function teardown(): Promise<void> {
 
   // Consume as we go: each URL leaves savedTabUrls once it has been restored, so
   // a reclaim resumes where this left off instead of losing or repeating the lot.
-  // ponytail: a crash inside a batch can repeat up to RESTORE_BATCH-1 tabs —
+  // TODO: a crash inside a batch can repeat up to RESTORE_BATCH-1 tabs —
   // drop RESTORE_BATCH to 1 for exactly-once at the cost of a write per tab.
   let remaining = claimed.savedTabUrls;
   while (remaining.length > 0) {

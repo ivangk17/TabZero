@@ -254,7 +254,7 @@ const tracker = createTracker({
     if (seconds < 1) return;
     const storage = await getStorage();
     const purged = purgeOldEntries(storage.timeTracking);
-    // ponytail: a session spanning midnight lands entirely on the closing day.
+    // TODO: a session spanning midnight lands entirely on the closing day.
     // Split the delta per day if the daily chart ever needs to be exact.
     await saveTimeTracking(accumulateTime(purged, session.domain, seconds, todayString()));
   },

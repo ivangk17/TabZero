@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "generate-icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
@@ -20,6 +22,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "sharp": "^0.33.4",
     "typescript": "^5.4.5",
-    "vite": "^5.3.4"
+    "vite": "^5.3.4",
+    "vitest": "^4.1.11"
   }
 }

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, memo, type CSSProper
 import { useTabs } from '../hooks/useTabs';
 import { useNow } from '../hooks/useNow';
 import { useRefreshOnFocus } from '../hooks/useRefreshOnFocus';
+import { useWideLayout } from '../hooks/useWideLayout';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
@@ -29,6 +30,7 @@ import type {
   FocusState,
   Settings,
   SummaryFailure,
+  TimeEntry,
   TabRecord,
   TagDef,
   Workspace,
@@ -132,6 +134,103 @@ function StorageUsageRow() {
         ))}
       </div>
     </div>
+  );
+}
+
+// ─── Riel lateral ─────────────────────────────────────────────────────────────
+
+/** Una sección del riel: título chico y contenido. */
+function RailSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <h2 style={{
+        fontSize: 9, ...mono, fontWeight: 400, color: 'var(--text-muted)', letterSpacing: '0.1em',
+      }}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * El riel derecho, a partir de 640px.
+ *
+ * Se monta por ANCHO y no por contenido. Un riel que aparece cuando se detecta
+ * un duplicado correría la lista justo cuando el usuario iba a clickear: el
+ * disparador sería un evento del navegador, no una acción suya. Por eso Foco y
+ * Hoy están siempre, y Duplicadas aparece y desaparece adentro — movimiento
+ * local, sin reflow de la lista.
+ */
+function SideRail({ focusScore, duplicates, allTabs, onCloseDups, timeTracking, settings }: {
+  focusScore: number;
+  duplicates: DuplicateGroup[];
+  allTabs: TabRecord[];
+  onCloseDups: (keepId: number, closeIds: number[]) => void;
+  timeTracking: TimeEntry[];
+  settings: Settings | null;
+}) {
+  const top = getTopSites(timeTracking, 5);
+  const totalToday = totalSecondsToday(timeTracking);
+  const dupCount = duplicates.reduce((sum, g) => sum + g.tabIds.length - 1, 0);
+
+  return (
+    <aside style={{
+      width: 280, flexShrink: 1, minWidth: 200, overflowY: 'auto',
+      borderLeft: '1px solid var(--border)', background: 'var(--bg-surface)',
+      padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 16,
+    }}>
+      <RailSection title="FOCO">
+        <div style={{ height: 4, background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
+          <div style={{
+            height: '100%', width: `${focusScore}%`,
+            background: focusScore > 70 ? '#4AFF7A' : focusScore > 40 ? '#FF9500' : '#FF4A4A',
+            transition: 'width 0.5s, background 0.5s',
+          }} />
+        </div>
+        {/* El (tabs) importa MÁS acá que en el footer: justo abajo está el
+            desglose por tiempo, y sin el rótulo los dos números se leen como si
+            midieran lo mismo. Ver DECISIONS.md. */}
+        <span style={{ fontSize: 9, ...mono, color: 'var(--text-secondary)' }}>
+          {focusScore}% de tus pestañas abiertas <span style={{ color: 'var(--text-muted)' }}>(tabs, no tiempo)</span>
+        </span>
+      </RailSection>
+
+      {dupCount > 0 && (
+        <RailSection title={`DUPLICADAS · ${dupCount}`}>
+          <DuplicateList groups={duplicates} allTabs={allTabs} onCloseDups={onCloseDups} />
+        </RailSection>
+      )}
+
+      <RailSection title="HOY">
+        {totalToday === 0 ? (
+          // Estado vacío con el mecanismo, no un guion. Si a las 9 de la mañana
+          // la sección se ocultara, el usuario nunca aprendería que existe.
+          <span style={{ fontSize: 9, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            Sin tiempo registrado todavía. El conteo arranca cuando cambiás de pestaña.
+          </span>
+        ) : (
+          <>
+            <span style={{ fontSize: 11, ...mono, color: 'var(--accent)' }}>
+              {formatDuration(totalToday)}
+            </span>
+            {top.map(({ domain, seconds }) => {
+              const type = settings ? classifyDomain(domain, settings) : 'neutral';
+              const color = type === 'productive' ? '#4AFF7A' : type === 'distraction' ? '#FF4A4A' : 'var(--dormant)';
+              return (
+                <div key={domain} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                  <span style={{ width: 5, height: 5, borderRadius: '50%', background: color, flexShrink: 0 }} />
+                  <span className="truncate" style={{ fontSize: 10, color: 'var(--text-secondary)', flex: 1, minWidth: 0 }}>
+                    {domain}
+                  </span>
+                  <span style={{ fontSize: 9, ...mono, color: 'var(--text-muted)' }}>
+                    {formatDuration(seconds)}
+                  </span>
+                </div>
+              );
+            })}
+          </>
+        )}
+      </RailSection>
+    </aside>
   );
 }
 
@@ -575,19 +674,18 @@ function ArchivedCard({ tab, onDelete, onRestore, onEditTitle }: {
 
 // ─── Duplicate panel ──────────────────────────────────────────────────────────
 
+/**
+ * El modal de duplicadas: encabezado, botón de cerrar, y la lista adentro.
+ *
+ * Es el camino de la vista compacta. En >= 640px el riel muestra la misma
+ * lista sin este envoltorio.
+ */
 function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
   groups: DuplicateGroup[];
   allTabs: TabRecord[];
   onClose: () => void;
   onCloseDups: (keepId: number, closeIds: number[]) => void;
 }) {
-  const tabMap = new Map(allTabs.map((t) => [t.id, t]));
-  const [selections, setSelections] = useState<Record<number, number>>(() => {
-    const init: Record<number, number> = {};
-    groups.forEach((g, i) => { init[i] = g.tabIds[0]!; });
-    return init;
-  });
-
   return (
     <div style={{
       padding: '10px 14px', background: 'var(--bg-surface)',
@@ -605,6 +703,34 @@ function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
         }}>✕</button>
       </div>
 
+      <DuplicateList groups={groups} allTabs={allTabs} onCloseDups={onCloseDups} onDone={onClose} />
+    </div>
+  );
+}
+
+/**
+ * Qué pestaña conservar de cada grupo, y los botones para cerrar el resto.
+ *
+ * Sin envoltorio a propósito: lo montan el modal de la vista compacta y la
+ * sección del riel. Una sola copia porque "cuál conservar" es la única decisión
+ * difícil de la feature, y dos copias terminan decidiendo distinto.
+ */
+function DuplicateList({ groups, allTabs, onCloseDups, onDone }: {
+  groups: DuplicateGroup[];
+  allTabs: TabRecord[];
+  onCloseDups: (keepId: number, closeIds: number[]) => void;
+  /** Lo llama el modal para cerrarse tras la acción masiva. El riel no lo pasa. */
+  onDone?: () => void;
+}) {
+  const tabMap = new Map(allTabs.map((t) => [t.id, t]));
+  const [selections, setSelections] = useState<Record<number, number>>(() => {
+    const init: Record<number, number> = {};
+    groups.forEach((g, i) => { init[i] = g.tabIds[0]!; });
+    return init;
+  });
+
+  return (
+    <>
       {groups.map((group, gi) => (
         <div key={gi} style={{
           marginBottom: 10, padding: 8,
@@ -656,7 +782,7 @@ function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
             const closeIds = group.tabIds.filter((id) => id !== keepId);
             onCloseDups(keepId, closeIds);
           });
-          onClose();
+          onDone?.();
         }}
         style={{
           width: '100%', padding: '6px 10px', fontSize: 9, ...mono,
@@ -664,7 +790,7 @@ function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
           borderRadius: 3, color: '#FF4A4A', cursor: 'pointer', letterSpacing: '0.05em',
         }}
       >⚠ Cerrar todas las duplicadas</button>
-    </div>
+    </>
   );
 }
 
@@ -1731,6 +1857,7 @@ export default function App() {
   }, [syncNow]);
   useEffect(() => () => { if (syncTimer.current) clearTimeout(syncTimer.current); }, []);
 
+  const wideLayout = useWideLayout();
   const now = useNow(60_000);
   const focusScore = settings ? calcFocusScore(allLiveTabs, settings) : 100;
 
@@ -1801,7 +1928,10 @@ export default function App() {
             )}
 
             {/* Duplicates badge */}
-            {dupCount > 0 && !showDuplicates && (
+            {/* Sólo en compacto: con el riel visible serían dos afordances
+                simultáneas para lo mismo. El chip existe porque abajo de 640px
+                no hay dónde más ponerlo. */}
+            {dupCount > 0 && !showDuplicates && !wideLayout && (
               <button onClick={() => { setShowDuplicates(true); setShowFocus(false); setShowSettings(false); }}
                 style={{
                   fontSize: 8, ...mono, padding: '2px 6px', borderRadius: 3,
@@ -1969,7 +2099,11 @@ export default function App() {
       )}
 
       {!isSpecialView && (
-        <main style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        {/* La lista manda: nunca baja de 320px. El riel es el que cede ancho
+            —flexShrink 1 contra el 0 de antes— porque perder densidad en el
+            riel es barato y perderla en la lista es la feature. */}
+        <main style={{ flex: 1, minWidth: 320, overflowY: 'auto', overflowX: 'hidden' }}>
           {workspaceFilter && (
             <div style={{ padding: '4px 14px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', display: 'flex', gap: 6, alignItems: 'center' }}>
               <span style={{ fontSize: 9, ...mono, color: 'var(--text-muted)' }}>
@@ -2056,6 +2190,20 @@ export default function App() {
             </>
           )}
         </main>
+
+        {/* El riel se DESMONTA debajo de 640px, no se esconde: un display:none
+            seguiría montando sus componentes y corriendo sus efectos. */}
+        {wideLayout && (
+          <SideRail
+            focusScore={focusScore}
+            duplicates={duplicates}
+            allTabs={allLiveTabs}
+            onCloseDups={(keepId, closeIds) => { closeDuplicates(keepId, closeIds); scheduleSync(); }}
+            timeTracking={timeTracking}
+            settings={settings}
+          />
+        )}
+        </div>
       )}
 
       {/* ── Footer ───────────────────────────────────────────────────────── */}
@@ -2063,8 +2211,8 @@ export default function App() {
         flexShrink: 0, padding: '5px 14px', borderTop: '1px solid var(--border)',
         background: 'var(--bg-surface)', display: 'flex', alignItems: 'center', gap: 10,
       }}>
-        {/* Distraction bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flex: 1 }}>
+        {/* Distraction bar — se mueve al riel cuando hay lugar, no se duplica. */}
+        <div style={{ display: wideLayout ? 'none' : 'flex', alignItems: 'center', gap: 5, flex: 1 }}>
           <div style={{ width: 50, height: 3, background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
             <div style={{
               height: '100%',

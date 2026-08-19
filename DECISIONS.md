@@ -420,6 +420,74 @@ de que alguien sospeche del archivo correcto.
 
 ---
 
+## Fase 8 — Side panel
+
+### El riel se monta por ancho, no por contenido
+
+**Alternativa:** montar el riel sólo cuando alguna sección tiene algo que
+mostrar, para no dejar cajas vacías ocupando 280px.
+
+Se descartó por el **disparador**. Las secciones se llenan por eventos del
+navegador —se detecta un duplicado, arranca a contar tiempo—, no por una acción
+del usuario. Un riel que aparece ahí corre la lista justo cuando la persona iba
+a clickear, y el momento lo elige el navegador. Un layout que salta es peor que
+una sección de menos.
+
+A partir de 640px el riel está, siempre. Foco y Hoy están siempre presentes, así
+que el peor caso son dos secciones con contenido real, no cuatro cajas vacías.
+Duplicadas aparece y desaparece **adentro** del riel: movimiento local y chico,
+sin reflow de la lista.
+
+Debajo de 640 el riel se **desmonta**, no se esconde. `display: none` seguiría
+montando sus componentes y corriendo sus efectos para no mostrar nada. Por eso
+el umbral se lee con `matchMedia` desde JS y no con una media query de CSS.
+
+### Estado vacío con el mecanismo, no con un guion
+
+"Hoy" sin datos no se oculta: dice *"el conteo arranca cuando cambiás de
+pestaña"*.
+
+Ocultarla parece más limpio y enseña menos: a las 9 de la mañana la sección no
+existe, a las 11 aparece de la nada, y el usuario nunca supo que estaba ahí ni
+por qué estaba vacía. La frase contesta las dos cosas de una.
+
+### Una sola afordancia por vez
+
+El chip `N dup` del header se oculta cuando el riel está visible. Dos caminos
+simultáneos para lo mismo son ruido; el chip existe porque debajo de 640px no
+hay dónde más ponerlo. Lo mismo con la barra de Foco del footer: se mueve al
+riel, no se duplica.
+
+Donde sí hay dos UIs es en **duplicadas**, y no se puede evitar: en compacto el
+modal es el único camino. Lo que sí se evita es que se separen — `DuplicateList`
+tiene la lógica de qué pestaña conservar y la montan los dos. Es la única
+decisión difícil de la feature y no puede tener dos versiones.
+
+### El `(tabs)` del Foco %, en el riel
+
+En el footer el rótulo aclaraba algo que no competía con nada. En el riel queda
+inmediatamente arriba del desglose de tiempo por dominio, que es la métrica que
+responde la otra pregunta, así que ahí pasa a decir *"% de tus pestañas abiertas
+(tabs, no tiempo)"* — más explícito que en el footer, no menos.
+
+Esta convivencia es la que va a generar la evidencia para decidir la base. Ver
+el hueco conocido correspondiente.
+
+### Los recordatorios nunca se construyeron
+
+Se venían citando como motivación desde el pitch original —"duplicados, tags,
+recordatorios y distraction score escondidos en submenús"— y aparecieron otra
+vez al diseñar el riel, como una de sus cuatro secciones.
+
+No existen. `grep -rn "recordatorio\|reminder"` sobre `src/` no devuelve nada:
+nunca hubo código, ni tipo, ni key de storage. El riel tiene tres secciones
+posibles, no cuatro.
+
+Queda anotado porque una feature inexistente citada lo suficiente empieza a
+usarse para justificar decisiones de diseño, y esta ya lo hizo una vez.
+
+---
+
 ## Huecos conocidos
 
 Cosas ciertas, decididas, no olvidadas.
@@ -428,6 +496,7 @@ Cosas ciertas, decididas, no olvidadas.
 |---|---|---|
 | Un embed de otro origen no recibe el pausado | `lib/focusOverlay.ts` `showOverlay` | `allFrames` sólo alcanza frames de orígenes concedidos. Cerrarlo pide `<all_urls>`, que es justo lo que dejamos de exigir. |
 | Un crash dentro de un lote repite hasta 4 tabs | `services/focusMode.ts` | `RESTORE_BATCH = 1` lo cierra, a costa de un write por tab. |
+| Los recordatorios no existen | — | Citados desde el pitch original, nunca construidos. Si se van a hacer, son feature nueva y no "sacarlos del submenú". |
 | `Foco %` mide tabs, no tiempo | `services/distractionScore.ts` | La etiqueta lo aclara. Cambiar de base es decisión de producto: ¿el usuario quiere saber qué fracción de sus **tabs** son distracción, o qué fracción de su **tiempo**? Con semanas de datos limpios se contesta con evidencia — comparar la serie de `calcFocusScore` contra la de `getWeeklyStatsWithClassification` y ver cuál describe mejor un día que el usuario reconozca como malo. |
 | El GC de `urlTags`/`tabNotes` no existe | `lib/storage.ts` | Deliberado. Se enciende si el desglose de `getStorageUsage()` los muestra pesando. |
 | Dos contextos pueden migrar el esquema a la vez | `lib/storage.ts` | Las migraciones son idempotentes justamente por eso. Sin lock, a propósito. |

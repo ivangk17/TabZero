@@ -36,8 +36,19 @@ TabZero is a Chrome Extension (Manifest V3) built with React 18 + Vite + TypeScr
 ### Two entry points (defined in `vite.config.ts`)
 | Entry | Output | Role |
 |---|---|---|
-| `popup.html` | `dist/assets/…` | React UI, 400×580px |
+| `sidepanel.html` | `dist/assets/…` | React UI, fluid width |
 | `src/background/index.ts` | `dist/background.js` | Service worker |
+
+**There is no popup.** Clicking the action opens the side panel, which only
+works while the manifest declares no `action.default_popup` — with one declared,
+the popup wins and `setPanelBehavior({openPanelOnActionClick:true})` is silently
+ignored. Quick actions live in the icon's context menu and in `commands`.
+
+The panel is long-lived (hours), unlike the popup (seconds). Anything derived
+from `Date.now()` in render needs `useNow()`; anything read once with
+`chrome.*.getAll()` needs `useRefreshOnFocus()`; every timer and listener needs
+cleanup. The panel is also **per window**, so two windows are two UI contexts —
+which is why only the background writes storage.
 
 **There is no content script.** It was removed: the Focus overlay is injected on
 demand by the background worker via `chrome.scripting.executeScript`, and page

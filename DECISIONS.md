@@ -171,6 +171,41 @@ Del pausado: sólo `pause()`, nunca `muted` global ni sacar elementos, que deja 
 página rota después de Focus. Y no se reanuda nada al salir — reanudar arrancaría
 video en una pestaña que el usuario dejó quieta.
 
+### Distracción gana sobre productivo
+
+Un dominio en las dos listas es una contradicción de configuración y hay que
+resolverla para algún lado. **Gana distracción.**
+
+**Alternativa, y es la que recomendaba `DIFERENCIAS.md`:** que gane productivo, y
+que el overlay de Focus consulte `productiveSites` para respetarlo. Es la lectura
+intuitiva — el usuario puso el dominio en productivos *después*, así que quiso
+decir algo.
+
+Se descartó porque **los dos errores no cuestan lo mismo**:
+
+- Clasificar de más como **distracción** cuesta un color equivocado en la tab y
+  un puntaje de foco más bajo. Se ve, y el usuario puede rastrearlo hasta su
+  propia lista.
+- Clasificar de más como **productivo** apaga el bloqueo de Focus sobre ese
+  dominio. En silencio, y justo en el momento en que el usuario pidió que lo
+  protegieran. Se entera cuando ya se distrajo.
+
+Para una herramienta de foco, el error que se ve es preferible al que no. Es la
+misma forma del argumento de *"write antes de credit"*: entre dos fallas
+inevitables, se elige la que se nota.
+
+**Beneficio de migración, que no fue el motivo pero cuenta:** deja el bloqueo
+idéntico a como estaba antes de unificar — `isSiteBlocked` nunca miró
+`productiveSites` —, así que ninguna configuración de Focus existente se debilita
+sola al actualizar. Sólo cambian las estadísticas, y cambian hacia lo que la
+propia config del usuario dice.
+
+**Lo que esto NO resuelve:** la contradicción sigue siendo posible de configurar.
+Lo correcto de verdad es que la UI no deje agregar a productivos un dominio que
+ya está en distractores, o que lo saque de la otra lista al agregarlo. Eso es
+trabajo de UI y quedó pendiente; mientras tanto hay una regla única en vez de una
+por superficie, que era el problema real.
+
 ### Un resumen degradado no se anuncia solo
 
 `maybeSummarize` seguía de largo con `pageContent = ''` cuando `executeScript`

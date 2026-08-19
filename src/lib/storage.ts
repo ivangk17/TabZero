@@ -1,4 +1,5 @@
 import type {
+  ActiveSession,
   ArchivedTab,
   ClosedTab,
   DuplicateGroup,
@@ -81,6 +82,7 @@ const ALL_KEYS = [
   'tabs', 'archivedTabs', 'settings', 'lastSync',
   'duplicates', 'sessions', 'urlTags', 'tagDefinitions',
   'workspaces', 'focusState', 'timeTracking',
+  'activeSession', 'lastSeenAt',
   'tabNotes', 'closedTabs',
 ] as const;
 
@@ -101,6 +103,8 @@ export function getStorage(): Promise<StorageData> {
         workspaces:     result['workspaces']     ?? DEFAULT_WORKSPACES,
         focusState:     result['focusState']     ?? null,
         timeTracking:   result['timeTracking']   ?? [],
+        activeSession:  result['activeSession']  ?? null,
+        lastSeenAt:     result['lastSeenAt']     ?? 0,
         tabNotes:       result['tabNotes']       ?? {},
         closedTabs:     result['closedTabs']     ?? [],
       });
@@ -215,6 +219,14 @@ export async function saveFocusState(focusState: FocusState | null): Promise<voi
 
 export async function saveTimeTracking(timeTracking: TimeEntry[]): Promise<void> {
   await set({ timeTracking });
+}
+
+export async function saveActiveSession(activeSession: ActiveSession | null): Promise<void> {
+  await set({ activeSession });
+}
+
+export async function saveLastSeenAt(lastSeenAt: number): Promise<void> {
+  await set({ lastSeenAt });
 }
 
 // ─── Tab Notes ───────────────────────────────────────────────────────────────

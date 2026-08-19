@@ -4,27 +4,90 @@ import {
   getStorage,
   pushClosedTab,
   removeTabRecord,
+  saveActiveSession,
   saveDuplicates,
   saveFocusState,
+  saveLastSeenAt,
   saveTimeTracking,
   updateTabSummary,
   upsertTabRecord,
 } from '../lib/storage';
-import { getDomain, todayString } from '../lib/utils';
+import { getDomain, isSiteBlocked, todayString } from '../lib/utils';
+import { distractionOrigins } from '../lib/permissions';
+import { showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
 import { matchWorkspace } from '../services/workspaceManager';
-import { accumulateTime, purgeOldEntries } from '../services/timerTracker';
+import { checkFocusTimer, endFocusSession } from '../services/focusMode';
+import { accumulateTime, createTracker, creditableSeconds, purgeOldEntries } from '../services/timerTracker';
+import type { SessionSeed } from '../services/timerTracker';
 import type { BgMessage, FocusState, TabRecord } from '../types';
 
 // ─── In-memory state ─────────────────────────────────────────────────────────
 
 const lastAccessMap: Record<number, number> = {};
 
-// Time tracking: current active tab and when it became active
-let activeTabId: number | null = null;
-let activeTabStart: number = Date.now();
-let windowFocused = true;
+// Time tracking state lives in chrome.storage.local (`activeSession`), not here:
+// this worker is killed after ~30s idle and any in-memory timer dies with it.
+
+// ─── Focus enforcement ───────────────────────────────────────────────────────
+
+// `focusActive` is a cache, not state. onUpdated fires 3-4 times per page load
+// and focus is off ~all the time, so hitting storage on every event to answer
+// "no" is the one read worth avoiding. Filled once per worker wake, kept fresh
+// by the storage listener below. If it ever drifts the cost is an executeScript
+// too many, never a block that fails to happen.
+let focusActive: boolean | null = null;
+let rehydrating: Promise<void> | null = null;
+
+async function isFocusActive(): Promise<boolean> {
+  if (focusActive === null) {
+    rehydrating ??= getStorage().then(({ focusState }) => {
+      focusActive = Boolean(focusState?.active);
+    });
+    await rehydrating;
+  }
+  return focusActive ?? false;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes['focusState']) {
+    focusActive = Boolean(changes['focusState'].newValue?.active);
+  }
+});
+
+/**
+ * A focus session we can no longer enforce is worse than no session: the tabs
+ * stay closed and nothing gets blocked. Revoking the permission ends it through
+ * the normal incremental teardown, so the user gets their tabs back.
+ */
+async function enforceFocusPermission(): Promise<boolean> {
+  if (!(await isFocusActive())) return true;
+  const { settings } = await getStorage();
+  const origins = distractionOrigins(settings);
+  if (origins.length === 0) return true;
+  if (await chrome.permissions.contains({ origins }).catch(() => false)) return true;
+
+  console.warn('[TabZero] focus: permiso de sitios revocado — cerrando la sesión y restaurando tabs');
+  await endFocusSession();
+  return false;
+}
+
+// Revoked while the worker was running…
+chrome.permissions.onRemoved.addListener(() => { void enforceFocusPermission(); });
+// …and revoked while it was dead, which onRemoved never sees.
+void enforceFocusPermission();
+
+/** Paint the overlay if this URL is off-limits right now. */
+async function enforceOnTab(tabId: number, url: string | undefined): Promise<void> {
+  if (!url || !/^https?:/.test(url)) return;
+  if (!(await isFocusActive())) return;
+
+  const { focusState, settings } = await getStorage();
+  if (!focusState?.active || !isSiteBlocked(url, focusState, settings)) return;
+
+  if (await showOverlay(tabId, focusState) === 'blocked') await enforceFocusPermission();
+}
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────
 
@@ -94,14 +157,24 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // ─── Tab events ──────────────────────────────────────────────────────────────
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  flushActiveTime();
-  activeTabId = tabId;
-  activeTabStart = Date.now();
+  void reconcileWithBrowser();
   lastAccessMap[tabId] = Date.now();
   refreshTabRecord(tabId);
+  void chrome.tabs.get(tabId).then((t) => enforceOnTab(tabId, t.url)).catch(() => undefined);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // Navigation of the tracked tab ends its session: the old domain gets the
+  // elapsed time, not whatever URL the tab happens to hold at flush time.
+  if (changeInfo.url && tab.active) void reconcileWithBrowser();
+
+  // Earliest event carrying a URL: `loading` for a real navigation, a bare
+  // `url` change for an SPA route swap (pushState/replaceState/popstate all
+  // surface here). Injecting now lands before the page paints.
+  if (changeInfo.url || changeInfo.status === 'loading') {
+    void enforceOnTab(tabId, changeInfo.url ?? tab.url);
+  }
+
   if (changeInfo.status === 'complete') {
     lastAccessMap[tabId] = Date.now();
     refreshTabRecord(tabId);
@@ -110,10 +183,9 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  if (activeTabId === tabId) {
-    flushActiveTime();
-    activeTabId = null;
-  }
+  // Closing the tracked tab ends its session; closing any other one reconciles
+  // to the same session, which is a no-op. No guard needed either way.
+  void reconcileWithBrowser();
   const storage = await getStorage();
   const record = storage.tabs[tabId];
   if (record && record.url && !record.url.startsWith('chrome://')) {
@@ -125,40 +197,71 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 // ─── Window focus (Feature 7: pause timer when browser loses focus) ──────────
 
-chrome.windows.onFocusChanged.addListener((windowId) => {
-  windowFocused = windowId !== chrome.windows.WINDOW_ID_NONE;
-  if (!windowFocused) {
-    flushActiveTime();
-  } else {
-    activeTabStart = Date.now();
-  }
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  void tracker.reconcile(
+    windowId === chrome.windows.WINDOW_ID_NONE ? null : await activeTabSessionIn(windowId)
+  );
 });
 
-// ─── Time tracking helpers ───────────────────────────────────────────────────
+// ─── Time tracking ───────────────────────────────────────────────────────────
 
-async function flushActiveTime(): Promise<void> {
-  if (!windowFocused || activeTabId === null) return;
-  const elapsed = Math.floor((Date.now() - activeTabStart) / 1000);
-  if (elapsed < 1) return;
-
-  const storage = await getStorage();
-  const tab = storage.tabs[activeTabId];
-  if (!tab) return;
-
-  const domain = getDomain(tab.url);
-  if (!domain) return;
-
-  const purged = purgeOldEntries(storage.timeTracking);
-  const updated = accumulateTime(purged, domain, elapsed, todayString());
-  await saveTimeTracking(updated);
-
-  activeTabStart = Date.now();
+/** A session descriptor for a tab, or null if the tab is not creditable. */
+function sessionFor(tab: chrome.tabs.Tab | null | undefined): SessionSeed | null {
+  const url = tab?.url ?? '';
+  if (!tab?.id || !/^https?:/.test(url)) return null; // chrome://, extensions, blank
+  const domain = getDomain(url);
+  return domain ? { tabId: tab.id, url, domain } : null;
 }
+
+async function activeTabSessionIn(windowId: number) {
+  const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+  return sessionFor(tab);
+}
+
+/** What we should be timing right now, per the actual browser state. */
+async function currentSession(): Promise<SessionSeed | null> {
+  const win = await chrome.windows.getLastFocused().catch(() => null);
+  if (!win?.focused || win.id === undefined) return null; // browser in background
+  return activeTabSessionIn(win.id);
+}
+
+/**
+ * The state machine lives in timerTracker.ts and knows nothing about chrome.*.
+ * This is the only place the two are wired together.
+ */
+const tracker = createTracker({
+  now: Date.now,
+  readState: async () => {
+    const { activeSession, lastSeenAt } = await getStorage();
+    return { activeSession, lastSeenAt };
+  },
+  writeSession: saveActiveSession,
+  writeLastSeen: saveLastSeenAt,
+  credit: async (session, endsAt) => {
+    const seconds = creditableSeconds(session.startedAt, endsAt);
+    if (seconds < 1) return;
+    const storage = await getStorage();
+    const purged = purgeOldEntries(storage.timeTracking);
+    // ponytail: a session spanning midnight lands entirely on the closing day.
+    // Split the delta per day if the daily chart ever needs to be exact.
+    await saveTimeTracking(accumulateTime(purged, session.domain, seconds, todayString()));
+  },
+});
+
+/** Realigns the stored session with whatever the browser is actually showing. */
+function reconcileWithBrowser(): Promise<void> {
+  return currentSession().then((next) => tracker.reconcile(next));
+}
+
+// Runs on every worker wake-up, not just browser start. Plain reconcile: if the
+// stored session is still valid this is a no-op that keeps its startedAt.
+void reconcileWithBrowser();
 
 // ─── Sync ────────────────────────────────────────────────────────────────────
 
 async function syncAllTabs(): Promise<void> {
-  await flushActiveTime();
+  // Heartbeat: realign the stored session with reality and bump the watermark.
+  void reconcileWithBrowser();
 
   const [chromeTabs, storage] = await Promise.all([
     chrome.tabs.query({}),
@@ -223,9 +326,6 @@ async function syncAllTabs(): Promise<void> {
       chrome.storage.session.set({ [lastAlertKey]: Date.now() });
     }
   }
-
-  // Check focus timer expiry (Feature 6)
-  await checkFocusTimer();
 }
 
 async function refreshTabRecord(tabId: number): Promise<void> {
@@ -250,35 +350,6 @@ async function refreshTabRecord(tabId: number): Promise<void> {
     groupId:     ct.groupId,
     tags:        storage.urlTags[ct.url ?? ''] ?? existing?.tags ?? [],
     workspaceId: matchWorkspace(ct.url ?? '', storage.workspaces),
-  });
-}
-
-// ─── Focus Mode helpers ───────────────────────────────────────────────────────
-
-async function checkFocusTimer(): Promise<void> {
-  const storage = await getStorage();
-  const focus = storage.focusState;
-  if (!focus?.active || !focus.pomodoroEnabled) return;
-
-  const elapsed = Math.floor((Date.now() - focus.startedAt) / 60_000);
-  if (elapsed >= focus.durationMinutes) {
-    await endFocusSession(focus);
-  }
-}
-
-async function endFocusSession(focus: FocusState): Promise<void> {
-  // Restore saved tabs
-  for (const url of focus.savedTabUrls) {
-    chrome.tabs.create({ url }).catch(() => undefined);
-  }
-  await saveFocusState(null);
-  chrome.alarms.clear('tz-focus-tick');
-
-  chrome.notifications.create({
-    type: 'basic',
-    iconUrl: 'icons/icon48.png',
-    title: 'TabZero — Focus terminado',
-    message: `Duración: ${focus.durationMinutes} min. ¡Buen trabajo!`,
   });
 }
 
@@ -381,6 +452,7 @@ chrome.runtime.onMessage.addListener(
 
           const focusState: FocusState = {
             active: true,
+            phase: 'active',
             allowedUrls: focusUrls,
             savedTabUrls,
             startedAt: Date.now(),
@@ -399,10 +471,7 @@ chrome.runtime.onMessage.addListener(
       }
 
       case 'END_FOCUS':
-        getStorage().then(async (s) => {
-          if (s.focusState) await endFocusSession(s.focusState);
-          sendResponse({ success: true });
-        });
+        endFocusSession().then(() => sendResponse({ success: true }));
         return true;
 
       case 'BULK_ARCHIVE':

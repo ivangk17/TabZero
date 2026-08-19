@@ -1,7 +1,138 @@
-import type { Settings, TimeEntry } from '../types';
+import type { ActiveSession, Settings, TimeEntry } from '../types';
 import { getDomain, todayString, formatDuration } from '../lib/utils';
 
 export { formatDuration };
+
+/**
+ * How stale the liveness watermark may get before we stop believing the browser
+ * ran continuously. The heartbeat is 1 min; the extra slack absorbs alarm
+ * throttling (battery saver, background windows), whose lag would otherwise
+ * shave time off every single session close.
+ *
+ * Asymmetric on purpose: generous overcounts ≤3 min per sleep (a few a day),
+ * tight undercounts the throttle lag on every close (dozens a day).
+ */
+export const GRACE_MS = 3 * 60_000;
+
+/** Sanity ceiling against corrupt data — not a normal-use mechanism. */
+const MAX_SESSION_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * True when the browser was NOT provably alive across the whole span — sleep,
+ * browser closed, or the worker gone long enough to miss several heartbeats.
+ */
+export function isGapped(now: number, lastSeenAt: number): boolean {
+  return now - lastSeenAt > GRACE_MS;
+}
+
+/** Seconds creditable to a session running from `startedAt` to `endsAt`. */
+export function creditableSeconds(startedAt: number, endsAt: number): number {
+  const delta = Math.min(Math.max(0, endsAt - startedAt), MAX_SESSION_MS);
+  return Math.floor(delta / 1000);
+}
+
+/** A session without its clock: what a tab *would* be, if we started timing it. */
+export type SessionSeed = Omit<ActiveSession, 'startedAt'>;
+
+/**
+ * Everything the tracker needs from the outside world. The real one wires
+ * chrome.storage + Date.now; the test wires a plain object + a fake clock.
+ * Nothing below this line knows chrome.* exists.
+ */
+export interface TrackerDeps {
+  now: () => number;
+  readState: () => Promise<{ activeSession: ActiveSession | null; lastSeenAt: number }>;
+  writeSession: (session: ActiveSession | null) => Promise<void>;
+  writeLastSeen: (at: number) => Promise<void>;
+  /** Credits a finished session. Receives it by parameter — never reads it back. */
+  credit: (session: ActiveSession, endsAt: number) => Promise<void>;
+}
+
+function isSameSession(a: ActiveSession | null, b: SessionSeed | null): boolean {
+  if (!a || !b) return !a && !b;
+  return a.tabId === b.tabId && a.url === b.url;
+}
+
+/**
+ * The whole time-attribution state machine. Every browser event funnels into
+ * `reconcile(next)`, where `next` is what we *should* be timing right now.
+ */
+export function createTracker(deps: TrackerDeps) {
+  /**
+   * Serializes every session mutation. Without it, sibling events (onRemoved +
+   * onActivated fire back to back) interleave their read-modify-write on the
+   * session and double-credit. Each link catches its own rejection — one throw
+   * must not kill every reconcile that follows.
+   */
+  let queue: Promise<void> = Promise.resolve();
+
+  /** The queued reconcile that has not started yet, if any. */
+  let pending: { next: SessionSeed | null; promise: Promise<void> } | null = null;
+
+  // INVARIANTE: el write de la sesión nueva va SIEMPRE antes del credit.
+  // Si el worker muere entre las dos, se pierde un tramo. Con el orden
+  // inverso se acredita dos veces. Para estadísticas, subcontar es
+  // preferible a inflar: un número bajo se nota y se corrige, uno
+  // inflado se cree.
+  // Aplica a las tres ramas. Cualquier rama nueva también.
+  async function run(next: SessionSeed | null): Promise<void> {
+    const now = deps.now();
+    const { activeSession: prev, lastSeenAt } = await deps.readState();
+
+    if (isGapped(now, lastSeenAt)) {
+      // The browser was not continuously alive: sleep, closed, or the worker was
+      // gone for a while. The pit is not creditable — cut at the last proven
+      // instant. Even if `next` is the SAME session, startedAt restarts here.
+      await deps.writeSession(next ? { ...next, startedAt: now } : null);
+      if (prev) await deps.credit(prev, lastSeenAt + GRACE_MS);
+    } else if (isSameSession(prev, next)) {
+      // Continuous liveness proven and the session is intact: credit nothing,
+      // and above all do not touch startedAt — that was bug B.
+    } else {
+      await deps.writeSession(next ? { ...next, startedAt: now } : null);
+      if (prev) await deps.credit(prev, now);
+    }
+
+    await deps.writeLastSeen(now);
+  }
+
+  return {
+    /** Resolves when this reconcile's turn in the queue is done. Never rejects. */
+    reconcile(next: SessionSeed | null): Promise<void> {
+      // Two reconciles racing to start are redundant: whichever runs sees the
+      // same final state. Fold the newer one into the pending slot — last write
+      // wins, because the later caller read the browser later. Only the
+      // execution is coalesced; every session the survivor finds still gets its
+      // credit.
+      //
+      // Sin ventana temporal: pending se limpia cuando el eslabón arranca,
+      // así que todo lo que se colapsa nunca abrió sesión. run lee el reloj
+      // al ejecutar, no al encolar, así que el tramo entre llamadas le
+      // corresponde a la sesión ya abierta y la cobra igual. Una ventana
+      // acá no cambiaría ningún crédito.
+      // Deja de valer si run pasa a usar el timestamp del evento en vez
+      // del de ejecución.
+      if (pending) {
+        pending.next = next;
+        return pending.promise;
+      }
+
+      const slot: { next: SessionSeed | null; promise: Promise<void> } = {
+        next,
+        promise: undefined as unknown as Promise<void>,
+      };
+      pending = slot;
+
+      slot.promise = queue = queue
+        .then(() => {
+          if (pending === slot) pending = null; // started: no longer coalescible
+          return run(slot.next);
+        })
+        .catch((err) => console.error('[TabZero] reconcile failed', err));
+      return slot.promise;
+    },
+  };
+}
 
 export function accumulateTime(
   entries: TimeEntry[],

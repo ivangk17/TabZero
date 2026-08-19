@@ -122,6 +122,10 @@ export interface Workspace {
 
 export interface FocusState {
   active: boolean;
+  /** Lifecycle guard against double teardown. Legacy states without it read as 'active'. */
+  phase: 'active' | 'ending' | 'ended';
+  /** When the current teardown claimed the session; refreshed as it makes progress. */
+  endingSince?: number;
   allowedUrls: string[];
   savedTabUrls: string[];
   startedAt: number;
@@ -135,6 +139,17 @@ export interface TimeEntry {
   domain: string;
   seconds: number;
   date: string; // "YYYY-MM-DD"
+}
+
+/**
+ * The tab currently being timed. Persisted (not module state) because the MV3
+ * service worker dies after ~30s idle — anything in memory is lost time.
+ */
+export interface ActiveSession {
+  tabId: number;
+  url: string;
+  domain: string;
+  startedAt: number;
 }
 
 // ─── Chrome storage shape ────────────────────────────────────────────────────
@@ -151,6 +166,9 @@ export interface StorageData {
   workspaces: Workspace[];
   focusState: FocusState | null;
   timeTracking: TimeEntry[];
+  activeSession: ActiveSession | null;
+  /** Last instant the browser was proven alive. Watermark for time crediting. */
+  lastSeenAt: number;
   tabNotes: Record<string, string>;
   closedTabs: ClosedTab[];
 }

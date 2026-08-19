@@ -34,12 +34,11 @@ export default defineConfig({
       input: {
         popup: resolve(__dirname, 'popup.html'),
         background: resolve(__dirname, 'src/background/index.ts'),
-        content: resolve(__dirname, 'src/content/index.ts'),
       },
       output: {
-        // background.js and content.js must be flat — Chrome resolves them from manifest
+        // background.js must be flat — Chrome resolves it from manifest
         entryFileNames: (chunk) => {
-          if (chunk.name === 'background' || chunk.name === 'content') {
+          if (chunk.name === 'background') {
             return '[name].js';
           }
           return 'assets/[name]-[hash].js';

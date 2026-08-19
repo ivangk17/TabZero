@@ -22,6 +22,7 @@ import type {
   DuplicateGroup,
   FilterStatus,
   Settings,
+  SummaryFailure,
   TabRecord,
   TagDef,
   Workspace,
@@ -56,6 +57,14 @@ function Dot({ status }: { status: string }) {
     }} />
   );
 }
+
+// Un resumen sin el texto de la página sería title + URL disfrazado de resumen.
+// Cuando no se pudo leer, se dice por qué en vez de inventar uno.
+const SUMMARY_ERROR_TEXT: Record<SummaryFailure, string> = {
+  'no-permission':    'Sin permiso para leer esta página. Tocá ∑ y aceptá el acceso.',
+  'not-injectable':   'Chrome no permite leer esta página, así que no se puede resumir.',
+  'injection-failed': 'No se pudo leer el contenido de la página.',
+};
 
 // ─── Badge (filter bar) ───────────────────────────────────────────────────────
 
@@ -242,7 +251,7 @@ const TabCard = memo(function TabCard({ tab, onFocus, onArchive, onSummarize, ha
 
         <div className="truncate" style={{
           fontSize: 9, ...mono, color: 'var(--text-muted)',
-          marginBottom: tab.summary || tabTags.length > 0 ? 3 : 0,
+          marginBottom: tab.summary || tab.summaryError || tabTags.length > 0 ? 3 : 0,
         }}>{tab.url}</div>
 
         {tab.summary && (
@@ -250,6 +259,13 @@ const TabCard = memo(function TabCard({ tab, onFocus, onArchive, onSummarize, ha
             fontSize: 10, color: 'var(--text-secondary)',
             lineHeight: 1.45, fontStyle: 'italic', marginBottom: tabTags.length > 0 ? 3 : 0,
           }}>{tab.summary}</div>
+        )}
+
+        {!tab.summary && tab.summaryError && (
+          <div style={{
+            fontSize: 9, ...mono, color: 'var(--forgotten)',
+            lineHeight: 1.45, marginBottom: tabTags.length > 0 ? 3 : 0,
+          }}>{SUMMARY_ERROR_TEXT[tab.summaryError]}</div>
         )}
 
         {/* Tag badges */}

@@ -6,6 +6,7 @@ import type {
   FocusState,
   SavedSession,
   Settings,
+  SummaryFailure,
   StorageData,
   TabRecord,
   TagDef,
@@ -170,8 +171,18 @@ export async function updateTabSummary(tabId: number, summary: string): Promise<
   const { tabs } = await getStorage();
   if (tabs[tabId]) {
     tabs[tabId]!.summary = summary;
+    delete tabs[tabId]!.summaryError; // un resumen bueno pisa el fallo anterior
     await set({ tabs });
   }
+}
+
+/** Deja anotado por qué no se pudo resumir. No-op si ya está anotado igual. */
+export async function setTabSummaryError(tabId: number, error: SummaryFailure): Promise<void> {
+  const { tabs } = await getStorage();
+  const tab = tabs[tabId];
+  if (!tab || tab.summaryError === error) return;
+  tab.summaryError = error;
+  await set({ tabs });
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────

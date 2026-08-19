@@ -9,11 +9,12 @@ import {
   saveFocusState,
   saveLastSeenAt,
   saveTimeTracking,
+  setTabSummaryError,
   updateTabSummary,
   upsertTabRecord,
 } from '../lib/storage';
 import { getDomain, isSiteBlocked, todayString } from '../lib/utils';
-import { hasFocusPermission } from '../lib/permissions';
+import { hasFocusPermission, hasSummaryPermission } from '../lib/permissions';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
@@ -21,7 +22,7 @@ import { matchWorkspace } from '../services/workspaceManager';
 import { checkFocusTimer, endFocusSession } from '../services/focusMode';
 import { accumulateTime, createTracker, creditableSeconds, purgeOldEntries } from '../services/timerTracker';
 import type { SessionSeed } from '../services/timerTracker';
-import type { BgMessage, FocusState, TabRecord } from '../types';
+import type { BgMessage, FocusState, SummaryFailure, TabRecord } from '../types';
 
 // ─── In-memory state ─────────────────────────────────────────────────────────
 
@@ -296,6 +297,7 @@ async function syncAllTabs(): Promise<void> {
       lastAccessed,
       visitCount:  storage.tabs[ct.id]?.visitCount ?? 0,
       summary:     storage.tabs[ct.id]?.summary,
+      summaryError: storage.tabs[ct.id]?.summaryError,
       pinned:      ct.pinned,
       groupId:     ct.groupId,
       tags:        storage.urlTags[ct.url ?? ''] ?? storage.tabs[ct.id]?.tags ?? [],
@@ -357,6 +359,7 @@ async function refreshTabRecord(tabId: number): Promise<void> {
     lastAccessed,
     visitCount:  (existing?.visitCount ?? 0) + 1,
     summary:     existing?.summary,
+    summaryError: existing?.summaryError,
     pinned:      ct.pinned,
     groupId:     ct.groupId,
     tags:        storage.urlTags[ct.url ?? ''] ?? existing?.tags ?? [],
@@ -381,24 +384,54 @@ async function maybeSummarize(tabId: number): Promise<void> {
     const tab = storage.tabs[tabId];
     if (!tab) return;
 
-    let pageContent = '';
-    try {
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => document.body?.innerText?.slice(0, 800) ?? '',
-      });
-      pageContent = (result?.result as string) ?? '';
-    } catch {
-      // chrome:// pages — ignore
+    const page = await readPageText(tabId, tab.url);
+    if ('error' in page) {
+      // Sin el texto de la página, generateTabSummary sólo tendría title + URL.
+      // Ese resumen se lee igual que uno real y no se puede distinguir, así que
+      // no se genera: se anota la causa y la UI la muestra.
+      await setTabSummaryError(tabId, page.error);
+      return;
     }
 
-    const summary = await generateTabSummary(tab.title, tab.url, pageContent, storage.settings);
+    const summary = await generateTabSummary(tab.title, tab.url, page.text, storage.settings);
     if (summary) {
       const current = await getStorage();
       if (current.tabs[tabId]) await updateTabSummary(tabId, summary);
     }
   } finally {
     summarizingTabs.delete(tabId);
+  }
+}
+
+/**
+ * El texto de la página, o por qué no se pudo leer.
+ *
+ * El permiso se consulta antes de inyectar en vez de deducirse del error: con
+ * <all_urls> opcional, no tenerlo es el caso corriente y merece un mensaje
+ * propio, no quedar mezclado con las fallas raras.
+ */
+async function readPageText(
+  tabId: number,
+  url: string,
+): Promise<{ text: string } | { error: SummaryFailure }> {
+  if (!/^https?:/.test(url)) return { error: 'not-injectable' };
+  if (!(await hasSummaryPermission())) return { error: 'no-permission' };
+
+  try {
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => document.body?.innerText?.slice(0, 800) ?? '',
+    });
+    const text = (result?.result as string) ?? '';
+    // Una inyección que anda pero no devuelve texto deja igual de ciego que una
+    // que falla: no hay contenido con qué resumir.
+    return text.trim() ? { text } : { error: 'injection-failed' };
+  } catch (err) {
+    return {
+      error: /cannot be scripted|Cannot access|chrome:\/\//i.test(String(err))
+        ? 'not-injectable'
+        : 'injection-failed',
+    };
   }
 }
 

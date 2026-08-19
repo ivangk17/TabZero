@@ -5,6 +5,13 @@ export type FilterStatus = 'all' | TabStatus | 'archived' | 'workspaces' | 'sess
 
 // ─── Live tab record ─────────────────────────────────────────────────────────
 
+/**
+ * Por qué no se pudo leer la página para resumirla. Un resumen hecho sin el
+ * contenido de la página sería title + URL presentado como si fuera del texto,
+ * así que no se genera: se guarda la causa y se muestra.
+ */
+export type SummaryFailure = 'no-permission' | 'not-injectable' | 'injection-failed';
+
 export interface TabRecord {
   id: number;
   title: string;
@@ -15,6 +22,8 @@ export interface TabRecord {
   lastAccessed: number;
   visitCount: number;
   summary?: string;
+  /** Por qué no se pudo resumir. Excluyente con `summary`. */
+  summaryError?: SummaryFailure;
   pinned: boolean;
   groupId?: number;
   tags: string[];

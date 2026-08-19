@@ -19,6 +19,10 @@ export function distractionOrigins(settings: Settings): string[] {
 
 export const SUMMARY_ORIGINS = ['<all_urls>'];
 
+export function hasSummaryPermission(): Promise<boolean> {
+  return chrome.permissions.contains({ origins: SUMMARY_ORIGINS }).catch(() => false);
+}
+
 export function hasFocusPermission(settings: Settings): Promise<boolean> {
   const origins = distractionOrigins(settings);
   if (origins.length === 0) return Promise.resolve(true); // nothing to block

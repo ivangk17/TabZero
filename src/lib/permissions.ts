@@ -25,6 +25,23 @@ export function hasFocusPermission(settings: Settings): Promise<boolean> {
   return chrome.permissions.contains({ origins }).catch(() => false);
 }
 
-export function hasSummaryPermission(): Promise<boolean> {
-  return chrome.permissions.contains({ origins: SUMMARY_ORIGINS }).catch(() => false);
+/**
+ * Ask for the distraction origins. MUST be called from a click handler: Chrome
+ * only shows the prompt during a user gesture, and the popup is the only place
+ * we have one — the background worker can never ask.
+ *
+ * Chrome may close the popup while its own dialog is up, which drops whatever
+ * came after this call. That is why the caller requests BEFORE acting: a lost
+ * click costs a reopen, and the second click finds the permission already
+ * granted and goes straight through.
+ */
+export function requestFocusPermission(settings: Settings): Promise<boolean> {
+  const origins = distractionOrigins(settings);
+  if (origins.length === 0) return Promise.resolve(true);
+  return chrome.permissions.request({ origins }).catch(() => false);
+}
+
+/** Ask for <all_urls>. Same gesture rule as above. */
+export function requestSummaryPermission(): Promise<boolean> {
+  return chrome.permissions.request({ origins: SUMMARY_ORIGINS }).catch(() => false);
 }

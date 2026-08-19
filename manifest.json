@@ -25,9 +25,10 @@
     "https://api.anthropic.com/*",
     "https://openrouter.ai/*",
     "https://generativelanguage.googleapis.com/*",
-    "https://api.deepseek.com/*",
-    "<all_urls>"
+    "https://api.deepseek.com/*"
   ],
+
+  "optional_host_permissions": ["<all_urls>"],
 
   "action": {
     "default_popup": "popup.html",

@@ -9,6 +9,7 @@ import { findTagDef, TAG_COLORS, createTagDef } from '../services/tagManager';
 import { exportSessionAsJson, formatSessionDate } from '../services/sessionManager';
 import { createWorkspace, WORKSPACE_COLORS } from '../services/workspaceManager';
 import { focusMinutesRemaining, formatFocusTimer } from '../services/focusMode';
+import { requestFocusPermission, requestSummaryPermission } from '../lib/permissions';
 import {
   getTodayStats,
   getTopSites,
@@ -495,12 +496,13 @@ function DuplicatePanel({ groups, allTabs, onClose, onCloseDups }: {
 function FocusModal({ allTabs, workspaces, onStart, onClose }: {
   allTabs: TabRecord[];
   workspaces: Workspace[];
-  onStart: (allowedTabIds: number[], duration: number, pomodoro: boolean) => void;
+  onStart: (allowedTabIds: number[], duration: number, pomodoro: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set(allTabs.map((t) => t.id)));
   const [duration, setDuration] = useState(25);
   const [pomodoro, setPomodoro] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const toggleTab = (id: number) => {
     setSelectedIds((s) => {
@@ -592,8 +594,18 @@ function FocusModal({ allTabs, workspaces, onStart, onClose }: {
         )}
       </div>
 
+      {denied && (
+        <div style={{ fontSize: 9, ...mono, color: 'var(--forgotten)', marginBottom: 6, lineHeight: 1.4 }}>
+          Sin permiso sobre los sitios de distracción no se puede bloquear nada.
+          Focus no arrancó y tus tabs siguen abiertas.
+        </div>
+      )}
+
       <button
-        onClick={() => onStart([...selectedIds], pomodoro ? duration : 0, pomodoro)}
+        onClick={async () => {
+          setDenied(false);
+          if (!(await onStart([...selectedIds], pomodoro ? duration : 0, pomodoro))) setDenied(true);
+        }}
         style={{
           width: '100%', padding: '6px 10px',
           background: 'var(--accent-dim)', border: '1px solid var(--accent)',
@@ -1520,7 +1532,10 @@ export default function App() {
     { key: 'stats',      label: 'STATS',      count: formatDuration(secondsToday), color: '#4AFF7A' },
   ];
 
-  function requestSummary(tabId: number) {
+  async function requestSummary(tabId: number) {
+    // El texto de la página necesita <all_urls>. Si lo niega, el background
+    // igual resume con title + URL, así que mandamos el mensaje en los dos casos.
+    await requestSummaryPermission();
     chrome.runtime.sendMessage({ type: 'GENERATE_SUMMARY', tabId }).catch(() => undefined);
   }
 
@@ -1661,7 +1676,15 @@ export default function App() {
 
       {showFocus && !focusState?.active && (
         <FocusModal allTabs={allLiveTabs} workspaces={workspaces}
-          onStart={(ids, dur, pom) => { startFocus(ids, dur, pom); setShowFocus(false); }}
+          onStart={async (ids, dur, pom) => {
+            // Antes de startFocus a propósito: START_FOCUS cierra las tabs que
+            // quedan fuera del set. Pedir después dejaría al usuario sin tabs y
+            // sin bloqueo si dice que no.
+            if (!settings || !(await requestFocusPermission(settings))) return false;
+            startFocus(ids, dur, pom);
+            setShowFocus(false);
+            return true;
+          }}
           onClose={() => setShowFocus(false)} />
       )}
 

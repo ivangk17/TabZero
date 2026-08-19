@@ -13,7 +13,7 @@ import {
   upsertTabRecord,
 } from '../lib/storage';
 import { getDomain, isSiteBlocked, todayString } from '../lib/utils';
-import { distractionOrigins } from '../lib/permissions';
+import { hasFocusPermission } from '../lib/permissions';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
@@ -64,9 +64,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 async function enforceFocusPermission(): Promise<boolean> {
   if (!(await isFocusActive())) return true;
   const { settings } = await getStorage();
-  const origins = distractionOrigins(settings);
-  if (origins.length === 0) return true;
-  if (await chrome.permissions.contains({ origins }).catch(() => false)) return true;
+  if (await hasFocusPermission(settings)) return true;
 
   console.warn('[TabZero] focus: permiso de sitios revocado — cerrando la sesión y restaurando tabs');
   await endFocusSession();

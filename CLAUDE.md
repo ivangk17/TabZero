@@ -60,10 +60,29 @@ the install-time warning the permission work went out of its way to remove — s
 - `src/hooks/useTabs.ts` — main React hook. Loads all storage, exposes every operation. Listens to `chrome.storage.onChanged` for reactive updates.
 - `src/popup/App.tsx` — entire UI in one file. No CSS classes except utilities; all styling is inline with CSS variables.
 
+### Storage layer
+`src/lib/storageCore.ts` holds the primitives; `src/lib/storage.ts` holds the
+typed mutators. Four rules the shape enforces, each with a test behind it:
+
+- **Nobody reads everything.** `readKeys([...])` / `readKey(k)`. `readAll()` is
+  for the popup's initial hydration and the export only.
+- **One read-modify-write per operation.** `update(keys, mutate)` is the only way
+  to mutate. Loops go *inside* `mutate`, never around `update`.
+- **No silent write failures.** Everything goes through `write()`, which checks
+  `chrome.runtime.lastError` and throws `StorageError`. Nothing outside
+  `storageCore.ts` may call `chrome.storage.local.set`.
+- **One writer context per key**, declared in `src/lib/storageKeys.ts`. The popup
+  cannot write background-owned keys — send a `BgMessage` instead. Enforced at
+  runtime (`PartitionError` in dev) and by `storage.partition.test.ts`.
+
 ### Adding a new storage key
 1. Add to `StorageData` interface in `src/types/index.ts`
-2. Add default value in `getStorage()` in `src/lib/storage.ts` (also add to `ALL_KEYS` array)
-3. Add state + `onChanged` listener in `src/hooks/useTabs.ts`
+2. Add a hydrator in `registerHydrators()` and the key to `ALL_KEYS` in `src/lib/storage.ts`
+3. Declare its writer in `KEY_OWNER` (`src/lib/storageKeys.ts`) — an undeclared key is forbidden to everyone
+4. Add any new mutator to `MUTATOR_KEYS` or `NON_MUTATORS` in `src/lib/storage.ts`
+5. Add state + `onChanged` listener in `src/hooks/useTabs.ts`
+
+Steps 3 and 4 are not optional bookkeeping — the partition test fails without them.
 
 **Adding a field to an existing key is different** — existing installs already
 hold the old shape. Write a migration in `src/lib/migrations.ts` and bump

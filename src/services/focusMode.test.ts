@@ -5,7 +5,7 @@ import type { FocusState } from '../types';
 // exactly where two concurrent teardowns used to interleave.
 let focusState: FocusState | null = null;
 vi.mock('../lib/storage', () => ({
-  getStorage: async () => { await Promise.resolve(); return { focusState }; },
+  readKey: async () => { await Promise.resolve(); return focusState; },
   saveFocusState: async (f: FocusState | null) => { await Promise.resolve(); focusState = f; },
 }));
 

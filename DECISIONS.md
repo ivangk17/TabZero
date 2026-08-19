@@ -287,6 +287,89 @@ precisión para un problema que caduca solo es el peor negocio disponible.
 
 ---
 
+## Fase 6 — La capa de storage
+
+### Partición por escritor en vez de un lock entre contextos
+
+El popup y el service worker leen y escriben `chrome.storage.local` por su
+cuenta. Dos read-modify-write sobre la misma key se pisan: el segundo parte de
+un snapshot que el primero ya invalidó y su cambio se pierde, en silencio.
+
+**Alternativa:** un mutex entre contextos, o rutear toda escritura por el
+background. Correcto, y caro: un mensaje y un round trip por mutación.
+
+Lo que se hizo es más barato y protege más: **cada key tiene un solo escritor**.
+Si nadie más la toca, no hay con qué correr una carrera. Al mapear quién escribía
+qué, la partición ya estaba casi hecha sola — la única key contendida era
+`archivedTabs`, y se resolvió mandando las cuatro operaciones del popup (borrar,
+restaurar, limpiar, renombrar) por mensaje al background, que es donde ya vivían
+`ARCHIVE_TAB` y `BULK_ARCHIVE`.
+
+Leer no está particionado: leer nunca pierde una escritura.
+
+**Con enforcement, no con un comentario.** Dos capas, y ninguna alcanza sola:
+
+- `write()` mira el contexto en runtime y tira `PartitionError` en dev. Caza
+  cualquier camino, incluido uno dinámico — pero sólo si llega a ejecutarse.
+- `storage.partition.test.ts` recorre el código fuente. Caza la violación al
+  escribirla, sin depender de que un camino raro se ejercite. Verifica que ningún
+  archivo del popup importe un mutador de keys del background, que nadie llame
+  `chrome.storage.local.set` fuera de `storageCore`, que toda key tenga dueño
+  declarado y que **todo export de `storage.ts` esté clasificado** — así agregar
+  un mutador y olvidarse de anotarlo rompe la suite.
+
+Una key sin dueño declarado se trata como **prohibida para todos**, no como
+permitida. Un default permisivo convertiría el olvido en un agujero silencioso.
+
+### Sin cache, con coalescing
+
+**Alternativa:** cachear en memoria por contexto e invalidar con
+`chrome.storage.onChanged`.
+
+Se descartó porque la ventana de staleness no se puede cerrar: `onChanged` se
+entrega *después* de que el write commiteó, así que entre la escritura del otro
+contexto y la llegada del evento el cache está mal y no hay forma de saberlo
+desde adentro. El modo de falla es dato incorrecto en silencio, que es
+exactamente lo que esta fase vino a sacar.
+
+Y después de las lecturas parciales y del RMW único, un cache casi no compra
+nada: lo que lo justificaría son lecturas repetidas de la misma key en ráfaga, y
+esas eran los bucles que `update()` eliminó.
+
+Lo que sí hay es **coalescing de lecturas en vuelo**: dos lecturas del mismo
+key-set emitidas antes de que la primera resuelva comparten un IPC. No es un
+cache — no se retiene nada más allá del round trip, así que no hay ventana.
+
+### El aviso del archivo tiene dos umbrales
+
+Al 90% del tope avisa que se está llenando; si ya podó, dice cuántas perdió.
+
+El segundo aviso solo no sirve: enterarse de que se borraron 40 tabs archivadas
+cuando ya no están llega tarde para hacer algo. El primero es el que permite
+subir el tope antes de perder nada.
+
+### El GC de `urlTags` y `tabNotes` está deliberadamente apagado
+
+No existe. No es un olvido.
+
+El riesgo de cuota real está en `archivedTabs`, que sí tiene tope LRU
+configurable. Tags y notas con uso real pesan poco, y **el costo de equivocarse
+es asimétrico**: perder un tag que el usuario puso a mano para reencontrar algo
+es mucho peor que unos KB de más. Un GC por "la URL ya no está abierta ni
+archivada" borra los tags de cualquier pestaña cerrada, que es justo el caso de
+uso de taggear.
+
+**Con qué evidencia se enciende:** `getStorageUsage()` reporta bytes por key. Si
+`urlTags` o `tabNotes` aparecen pesando de verdad en el desglose, ahí se diseña
+el GC — con período de gracia, lo que pide un timestamp por entrada y por lo
+tanto una migración. Sabiendo cuánto pesan y cada cuánto se abandonan entradas,
+no suponiéndolo.
+
+Tampoco se escribió `collectOrphans` "para tenerla": la versión que haría falta
+lleva gracia y timestamps, así que escribirla hoy sería escribir la equivocada.
+
+---
+
 ## Huecos conocidos
 
 Cosas ciertas, decididas, no olvidadas.
@@ -295,5 +378,7 @@ Cosas ciertas, decididas, no olvidadas.
 |---|---|---|
 | Un embed de otro origen no recibe el pausado | `lib/focusOverlay.ts` `showOverlay` | `allFrames` sólo alcanza frames de orígenes concedidos. Cerrarlo pide `<all_urls>`, que es justo lo que dejamos de exigir. |
 | Un crash dentro de un lote repite hasta 4 tabs | `services/focusMode.ts` | `RESTORE_BATCH = 1` lo cierra, a costa de un write por tab. |
+| El GC de `urlTags`/`tabNotes` no existe | `lib/storage.ts` | Deliberado. Se enciende si el desglose de `getStorageUsage()` los muestra pesando. |
+| Dos contextos pueden migrar el esquema a la vez | `lib/storage.ts` | Las migraciones son idempotentes justamente por eso. Sin lock, a propósito. |
 | La UI deja configurar un dominio en las dos listas | `popup/App.tsx` | Hay una regla única que la resuelve, pero lo correcto es que no se pueda crear. |
 | Las entradas de `timeTracking` previas a la Fase 5 tienen fecha UTC | `services/timerTracker.ts` | No guardan timestamps, así que no se pueden re-bucketear. Caduca solo a los 30 días por `purgeOldEntries`. |

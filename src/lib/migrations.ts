@@ -20,12 +20,19 @@
  * 4. **Devuelve sólo las claves que cambia.** Lo que no toca no se reescribe.
  */
 
+import type { StorageKey } from './storageKeys';
+
 /** Versión del esquema que este build espera. Subir al agregar una migración. */
 export const SCHEMA_VERSION = 1;
 
 export interface Migration {
   readonly to: number;
   readonly describe: string;
+  /**
+   * Qué keys necesita leer. El runner lee sólo la unión de estas y nada más:
+   * una migración no es excusa para volver a leer el storage entero.
+   */
+  readonly keys: readonly StorageKey[];
   run(raw: Readonly<Record<string, unknown>>): Record<string, unknown>;
 }
 
@@ -33,6 +40,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     to: 1,
     describe: 'focusState gana phase — los estados escritos antes no lo tenían',
+    keys: ['focusState'],
     run(raw) {
       const focusState = raw['focusState'] as Record<string, unknown> | null | undefined;
       if (!focusState || focusState['phase']) return {};

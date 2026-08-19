@@ -1,15 +1,23 @@
 import { classifyTab } from '../lib/classifier';
 import {
-  archiveTab,
-  getStorage,
+  archiveTabs,
+  clearArchive,
+  deleteArchivedTab,
+  restoreArchivedTab,
+  saveClosedTabs,
+  updateArchivedTabTitle,
   pushClosedTab,
   removeTabRecord,
   saveActiveSession,
   saveDuplicates,
   saveFocusState,
   saveLastSeenAt,
-  saveTimeTracking,
+  readKey,
+  readKeys,
   setTabSummaryError,
+  updateTimeTracking,
+  write,
+  ARCHIVE_WARN_RATIO,
   updateTabSummary,
   upsertTabRecord,
 } from '../lib/storage';
@@ -43,7 +51,7 @@ let rehydrating: Promise<void> | null = null;
 
 async function isFocusActive(): Promise<boolean> {
   if (focusActive === null) {
-    rehydrating ??= getStorage().then(({ focusState }) => {
+    rehydrating ??= readKey('focusState').then((focusState) => {
       focusActive = Boolean(focusState?.active);
     });
     await rehydrating;
@@ -64,7 +72,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
  */
 async function enforceFocusPermission(): Promise<boolean> {
   if (!(await isFocusActive())) return true;
-  const { settings } = await getStorage();
+  const settings = await readKey('settings');
   if (await hasFocusPermission(settings)) return true;
 
   console.warn('[TabZero] focus: permiso de sitios revocado — cerrando la sesión y restaurando tabs');
@@ -90,7 +98,7 @@ async function enforceOnTab(tabId: number, url: string | undefined): Promise<voi
   if (!url || !isTrackableUrl(url)) return;
   if (!(await isFocusActive())) return;
 
-  const { focusState, settings } = await getStorage();
+  const { focusState, settings } = await readKeys(['focusState', 'settings']);
   if (!focusState?.active) return;
 
   if (!isSiteBlocked(url, focusState, settings)) {
@@ -99,6 +107,32 @@ async function enforceOnTab(tabId: number, url: string | undefined): Promise<voi
   }
 
   if (await showOverlay(tabId, focusState) === 'blocked') await enforceFocusPermission();
+}
+
+/**
+ * Avisa cuando el archivo se está llenando, y cuando ya perdió entradas.
+ *
+ * El aviso va ANTES de podar, no después: enterarse de que se borraron 40 tabs
+ * cuando ya no están no sirve de nada. Por eso hay dos umbrales.
+ */
+function warnIfArchiveFilling(pruned: number, total: number, limit: number): void {
+  if (pruned > 0) {
+    chrome.notifications.create({
+      type: 'basic',
+      iconUrl: 'icons/icon48.png',
+      title: 'TabZero — Archivo lleno',
+      message: `Se podaron ${pruned} tabs archivadas, las más viejas. Tope: ${limit}. Subilo en Configuración si querés conservar más.`,
+    });
+    return;
+  }
+  if (total >= Math.floor(limit * ARCHIVE_WARN_RATIO)) {
+    chrome.notifications.create({
+      type: 'basic',
+      iconUrl: 'icons/icon48.png',
+      title: 'TabZero — El archivo se está llenando',
+      message: `${total} de ${limit} tabs archivadas. Al pasar el tope se podan las más viejas.`,
+    });
+  }
 }
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────
@@ -128,12 +162,11 @@ function setupContextMenus() {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'tz-archive' && tab?.id) {
-    getStorage().then(async (s) => {
-      const record = s.tabs[tab.id!];
-      if (record) {
-        await archiveTab(record);
-        chrome.tabs.remove(record.id).catch(() => undefined);
-      }
+    readKey('tabs').then(async (tabs) => {
+      const record = tabs[tab.id!];
+      if (!record) return;
+      await archiveTabs([record]);
+      chrome.tabs.remove(record.id).catch(() => undefined);
     }).catch(() => undefined);
   }
   if (info.menuItemId === 'tz-open') {
@@ -147,12 +180,11 @@ chrome.commands.onCommand.addListener((command) => {
   if (command === 'archive-current-tab') {
     chrome.tabs.query({ active: true, currentWindow: true }, async ([tab]) => {
       if (!tab?.id) return;
-      const s = await getStorage();
-      const record = s.tabs[tab.id];
-      if (record) {
-        await archiveTab(record);
-        chrome.tabs.remove(record.id).catch(() => undefined);
-      }
+      const tabs = await readKey('tabs');
+      const record = tabs[tab.id];
+      if (!record) return;
+      await archiveTabs([record]);
+      chrome.tabs.remove(record.id).catch(() => undefined);
     });
   }
 });
@@ -198,8 +230,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   // Closing the tracked tab ends its session; closing any other one reconciles
   // to the same session, which is a no-op. No guard needed either way.
   void reconcileWithBrowser();
-  const storage = await getStorage();
-  const record = storage.tabs[tabId];
+  const tabs = await readKey('tabs');
+  const record = tabs[tabId];
   if (record && record.url && !record.url.startsWith('chrome://')) {
     await pushClosedTab({ title: record.title, url: record.url, favIconUrl: record.favIconUrl });
   }
@@ -243,10 +275,7 @@ async function currentSession(): Promise<SessionSeed | null> {
  */
 const tracker = createTracker({
   now: Date.now,
-  readState: async () => {
-    const { activeSession, lastSeenAt } = await getStorage();
-    return { activeSession, lastSeenAt };
-  },
+  readState: () => readKeys(['activeSession', 'lastSeenAt']),
   writeSession: saveActiveSession,
   writeLastSeen: saveLastSeenAt,
   credit: async (session, endsAt) => {
@@ -254,12 +283,13 @@ const tracker = createTracker({
     // propio día. Un solo write con todos los trozos ya aplicados.
     const slices = creditableSlices(session.startedAt, endsAt);
     if (slices.length === 0) return;
-    const storage = await getStorage();
-    let entries = purgeOldEntries(storage.timeTracking);
-    for (const slice of slices) {
-      entries = accumulateTime(entries, session.domain, slice.seconds, slice.date);
-    }
-    await saveTimeTracking(entries);
+    await updateTimeTracking((current) => {
+      let entries = purgeOldEntries(current);
+      for (const slice of slices) {
+        entries = accumulateTime(entries, session.domain, slice.seconds, slice.date);
+      }
+      return entries;
+    });
   },
 });
 
@@ -280,7 +310,7 @@ async function syncAllTabs(): Promise<void> {
 
   const [chromeTabs, storage] = await Promise.all([
     chrome.tabs.query({}),
-    getStorage(),
+    readKeys(['tabs', 'settings', 'urlTags', 'workspaces']),
   ]);
 
   const now = Date.now();
@@ -308,21 +338,21 @@ async function syncAllTabs(): Promise<void> {
     };
   }
 
-  storage.tabs = freshTabs;
-  chrome.storage.local.set({ tabs: freshTabs, lastSync: now });
+  await write({ tabs: freshTabs, lastSync: now });
 
-  // Auto-archive forgotten tabs
+  // Auto-archivado: UNA operación para todas, no una por tab. Antes esto llamaba
+  // archiveTab dentro del bucle y cada vuelta releía y reescribía todo el mapa.
   if (storage.settings.autoArchiveForgotten) {
-    for (const tab of Object.values(storage.tabs)) {
-      if (tab.status === 'forgotten') {
-        await archiveTab(tab);
-        chrome.tabs.remove(tab.id).catch(() => undefined);
-      }
+    const forgotten = Object.values(freshTabs).filter((t) => t.status === 'forgotten');
+    if (forgotten.length > 0) {
+      const { pruned, total } = await archiveTabs(forgotten);
+      warnIfArchiveFilling(pruned, total, storage.settings.archiveLimit);
+      for (const tab of forgotten) chrome.tabs.remove(tab.id).catch(() => undefined);
     }
   }
 
   // Detect duplicates (Feature 1)
-  const duplicates = detectDuplicates(Object.values(storage.tabs));
+  const duplicates = detectDuplicates(Object.values(freshTabs));
   await saveDuplicates(duplicates);
 
   // Tab count alert
@@ -348,7 +378,7 @@ async function refreshTabRecord(tabId: number): Promise<void> {
   const ct = await chrome.tabs.get(tabId).catch(() => null);
   if (!ct?.id) return;
 
-  const storage = await getStorage();
+  const storage = await readKeys(['tabs', 'settings', 'urlTags', 'workspaces']);
   const lastAccessed = lastAccessMap[tabId] ?? Date.now();
   const existing = storage.tabs[tabId];
 
@@ -377,7 +407,7 @@ const summarizingTabs = new Set<number>();
 async function maybeSummarize(tabId: number): Promise<void> {
   if (summarizingTabs.has(tabId)) return;
 
-  const storage = await getStorage();
+  const storage = await readKeys(['tabs', 'settings']);
   const activeKey = getActiveApiKey(storage.settings);
   if (!activeKey || !storage.settings.summaryEnabled) return;
   if (storage.tabs[tabId]?.summary) return;
@@ -398,8 +428,7 @@ async function maybeSummarize(tabId: number): Promise<void> {
 
     const summary = await generateTabSummary(tab.title, tab.url, page.text, storage.settings);
     if (summary) {
-      const current = await getStorage();
-      if (current.tabs[tabId]) await updateTabSummary(tabId, summary);
+      await updateTabSummary(tabId, summary);
     }
   } finally {
     summarizingTabs.delete(tabId);
@@ -454,10 +483,10 @@ chrome.runtime.onMessage.addListener(
         return false;
 
       case 'ARCHIVE_TAB':
-        getStorage().then(async (s) => {
-          const tab = s.tabs[message.tabId];
+        readKey('tabs').then(async (tabs) => {
+          const tab = tabs[message.tabId];
           if (tab) {
-            await archiveTab(tab);
+            await archiveTabs([tab]);
             chrome.tabs.remove(tab.id).catch(() => undefined);
           }
           sendResponse({ success: true });
@@ -469,21 +498,19 @@ chrome.runtime.onMessage.addListener(
         return true;
 
       case 'CLOSE_DUPLICATES':
-        getStorage().then(async () => {
-          for (const id of message.closeIds) {
-            chrome.tabs.remove(id).catch(() => undefined);
-          }
-          sendResponse({ success: true });
-        });
-        return true;
+        for (const id of message.closeIds) {
+          chrome.tabs.remove(id).catch(() => undefined);
+        }
+        sendResponse({ success: true });
+        return false;
 
       case 'START_FOCUS': {
         const { allowedTabIds, durationMinutes, pomodoroEnabled } = message;
-        getStorage().then(async (s) => {
+        readKey('tabs').then(async (storedTabs) => {
           // Save URLs of tabs not in the focus set
           const allTabs = await chrome.tabs.query({});
           const focusUrls = allowedTabIds
-            .map((id) => s.tabs[id]?.url)
+            .map((id) => storedTabs[id]?.url)
             .filter((u): u is string => Boolean(u));
           const savedTabUrls = allTabs
             .filter((t) => t.id !== undefined && !allowedTabIds.includes(t.id!))
@@ -526,17 +553,45 @@ chrome.runtime.onMessage.addListener(
           sendResponse({ success: false });
           return false;
         }
-        getStorage().then(async (s) => {
-          for (const tabId of message.tabIds) {
-            if (typeof tabId !== 'number') continue;
-            const tab = s.tabs[tabId];
-            if (tab) {
-              await archiveTab(tab);
-              chrome.tabs.remove(tab.id).catch(() => undefined);
-            }
+        readKey('tabs').then(async (storedTabs) => {
+          // Una sola operación para las N: antes era un archiveTab por tab, y
+          // cada uno releía el storage entero y reescribía el mapa completo.
+          const batch = message.tabIds
+            .filter((id): id is number => typeof id === 'number')
+            .map((id) => storedTabs[id])
+            .filter((t): t is TabRecord => t !== undefined);
+
+          if (batch.length > 0) {
+            const settings = await readKey('settings');
+            const { pruned, total } = await archiveTabs(batch);
+            warnIfArchiveFilling(pruned, total, settings.archiveLimit);
+            for (const tab of batch) chrome.tabs.remove(tab.id).catch(() => undefined);
           }
           sendResponse({ success: true });
         });
+        return true;
+
+      case 'DELETE_ARCHIVED':
+        deleteArchivedTab(message.id).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'RESTORE_ARCHIVED':
+        restoreArchivedTab(message.id).then((url) => {
+          if (url) chrome.tabs.create({ url }).catch(() => undefined);
+          sendResponse({ success: true });
+        });
+        return true;
+
+      case 'CLEAR_ARCHIVE':
+        clearArchive().then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'RENAME_ARCHIVED':
+        updateArchivedTabTitle(message.id, message.title).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'CLEAR_CLOSED':
+        saveClosedTabs([]).then(() => sendResponse({ success: true }));
         return true;
 
       default:

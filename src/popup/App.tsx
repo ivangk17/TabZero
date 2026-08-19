@@ -4,6 +4,7 @@ import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
 import { getDomain, formatDuration, matchesAnyDomain, todayString } from '../lib/utils';
+import { getStorageUsage, type StorageUsage } from '../lib/storage';
 import { classifySite, siteTypeColor, calcFocusScore } from '../services/distractionScore';
 import { findTagDef, TAG_COLORS, createTagDef } from '../services/tagManager';
 import { exportSessionAsJson, formatSessionDate } from '../services/sessionManager';
@@ -65,6 +66,61 @@ const SUMMARY_ERROR_TEXT: Record<SummaryFailure, string> = {
   'not-injectable':   'Chrome no permite leer esta página, así que no se puede resumir.',
   'injection-failed': 'No se pudo leer el contenido de la página.',
 };
+
+// ─── Uso de storage ───────────────────────────────────────────────────────────
+
+const KB = 1024;
+function humanBytes(bytes: number): string {
+  if (bytes < KB) return `${bytes} B`;
+  if (bytes < KB * KB) return `${(bytes / KB).toFixed(1)} KB`;
+  return `${(bytes / KB / KB).toFixed(2)} MB`;
+}
+
+/** A partir de acá conviene avisar: todavía hay margen para hacer algo. */
+const QUOTA_WARN_RATIO = 0.8;
+
+function StorageUsageRow() {
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+
+  useEffect(() => { getStorageUsage().then(setUsage).catch(() => undefined); }, []);
+  if (!usage) return null;
+
+  const pct = Math.min(100, Math.round(usage.ratio * 100));
+  const warn = usage.ratio >= QUOTA_WARN_RATIO;
+  const color = warn ? 'var(--forgotten)' : 'var(--accent)';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>Espacio usado</span>
+        <span style={{ fontSize: 9, ...mono, color }}>
+          {humanBytes(usage.bytes)} / {humanBytes(usage.quota)} · {pct}%
+        </span>
+      </div>
+
+      <div style={{ height: 4, background: 'var(--bg-surface)', borderRadius: 2, overflow: 'hidden' }}>
+        <div style={{ width: `${Math.max(pct, 1)}%`, height: '100%', background: color, transition: 'width 0.2s' }} />
+      </div>
+
+      {warn && (
+        <span style={{ fontSize: 9, ...mono, color: 'var(--forgotten)', lineHeight: 1.45 }}>
+          Cerca del límite. Cuando se llena, Chrome rechaza las escrituras y se
+          pierden datos nuevos. Bajá el tope del archivo o limpiá el historial.
+        </span>
+      )}
+
+      {/* Desglose: sin esto, "está lleno" no dice qué conviene borrar. */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
+        {usage.byKey.filter((k) => k.bytes > 0).slice(0, 4).map((k) => (
+          <div key={k.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, ...mono, color: 'var(--text-muted)' }}>
+            <span>{k.key}</span>
+            <span>{humanBytes(k.bytes)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 // ─── Badge (filter bar) ───────────────────────────────────────────────────────
 
@@ -1191,6 +1247,19 @@ function SettingsPanel({ settings, tagDefinitions, onSave, onSaveTagDefs }: {
               style={{ width: 45, padding: '2px 5px', fontSize: 10 }} />
             <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>tabs</span>
           </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginBottom: 10 }}>
+            <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>Tope del archivo</span>
+            <input type="number" min={10} max={5000}
+              value={settings.archiveLimit ?? 500}
+              onChange={(e) => onSave({ archiveLimit: Math.max(10, parseInt(e.target.value, 10) || 500) })}
+              style={{ width: 60, padding: '2px 5px', fontSize: 10 }} />
+            <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+              al pasarlo se podan las más viejas
+            </span>
+          </label>
+
+          <StorageUsageRow />
         </>
       )}
 
@@ -1477,6 +1546,7 @@ export default function App() {
   const {
     tabs, archivedTabs, allLiveTabs, settings, loading,
     filter, setFilter, stats,
+    storageError, dismissStorageError,
     archiveTab, deleteFromArchive, restoreFromArchive, clearAllArchive, focusTab,
     saveSettings, syncNow,
     duplicates, closeDuplicates,
@@ -1644,6 +1714,21 @@ export default function App() {
               }}>⚙</button>
           </div>
         </div>
+
+        {storageError && (
+          <div style={{
+            display: 'flex', alignItems: 'flex-start', gap: 8,
+            padding: '6px 8px', marginBottom: 6,
+            background: '#FF4A4A18', border: '1px solid #FF4A4A55',
+            borderRadius: 'var(--radius-sm)',
+          }}>
+            <span style={{ fontSize: 9, ...mono, color: 'var(--forgotten)', lineHeight: 1.45, flex: 1 }}>
+              {storageError}
+            </span>
+            <button onClick={dismissStorageError} aria-label="Cerrar aviso"
+              style={{ fontSize: 10, lineHeight: 1, padding: 2, color: 'var(--forgotten)' }}>✕</button>
+          </div>
+        )}
 
         {/* Search */}
         <SearchBar query={query} onChange={setQuery} isSearching={isSearching} isAiMode={isAiMode} />

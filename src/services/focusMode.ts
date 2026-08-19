@@ -1,5 +1,5 @@
 import type { FocusState } from '../types';
-import { getStorage, saveFocusState } from '../lib/storage';
+import { readKey, saveFocusState } from '../lib/storage';
 import { clearOverlayEverywhere } from '../lib/focusOverlay';
 
 export function focusMinutesRemaining(focusState: FocusState): number {
@@ -35,7 +35,7 @@ const RESTORE_BATCH = 5;
 let ending: Promise<void> | null = null;
 
 export async function checkFocusTimer(): Promise<void> {
-  const { focusState } = await getStorage();
+  const focusState = await readKey('focusState');
   if (!focusState?.pomodoroEnabled || phaseOf(focusState) !== 'active') return;
   if (focusElapsedMinutes(focusState) >= focusState.durationMinutes) await endFocusSession();
 }
@@ -52,7 +52,7 @@ function phaseOf(f: FocusState): 'active' | 'ending' | 'ended' {
 }
 
 async function teardown(): Promise<void> {
-  const { focusState } = await getStorage();
+  const focusState = await readKey('focusState');
   if (!focusState || phaseOf(focusState) !== 'active') return;
 
   const resumed = (focusState.phase ?? 'active') === 'ending';

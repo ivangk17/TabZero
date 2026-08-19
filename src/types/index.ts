@@ -74,6 +74,8 @@ export interface Settings {
   distractionSites: string[];
   tabCountAlert: boolean;
   tabCountAlertThreshold: number;
+  /** Tope de tabs archivadas. Al pasarlo se podan las más viejas. */
+  archiveLimit: number;
 }
 
 // ─── Closed tab history ──────────────────────────────────────────────────────
@@ -194,7 +196,15 @@ export type BgMessage =
   | { type: 'CLOSE_DUPLICATES'; keepId: number; closeIds: number[] }
   | { type: 'START_FOCUS'; allowedTabIds: number[]; durationMinutes: number; pomodoroEnabled: boolean }
   | { type: 'END_FOCUS' }
-  | { type: 'BULK_ARCHIVE'; tabIds: number[] };
+  | { type: 'BULK_ARCHIVE'; tabIds: number[] }
+  // El popup no escribe archivedTabs ni closedTabs: son del background. Estas
+  // cuatro existen para que la partición de lib/storageKeys.ts se cumpla sin
+  // que el popup pierda ninguna operación. Ver DECISIONS.md.
+  | { type: 'DELETE_ARCHIVED'; id: string }
+  | { type: 'RESTORE_ARCHIVED'; id: string }
+  | { type: 'CLEAR_ARCHIVE' }
+  | { type: 'RENAME_ARCHIVED'; id: string; title: string }
+  | { type: 'CLEAR_CLOSED' };
 
 export type BgResponse =
   | { success: true }

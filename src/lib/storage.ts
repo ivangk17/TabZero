@@ -1,4 +1,18 @@
-import { migrate, pendingMigrations, SCHEMA_VERSION } from './migrations';
+import { migrate, MIGRATIONS, pendingMigrations, SCHEMA_VERSION } from './migrations';
+import {
+  getStorageUsage as usage,
+  read,
+  registerHydrators,
+  update,
+  write,
+} from './storageCore';
+
+// Reexportadas: son la API de escritura de la app, y el enforcement de
+// partición vive adentro de write(). Nadie debería tocar chrome.storage.local
+// directo — si aparece un chrome.storage.local.set fuera de storageCore, es un bug.
+export { write, onStorageError, StorageError, PartitionError } from './storageCore';
+export type { StorageUsage } from './storageCore';
+import type { StorageKey } from './storageKeys';
 import type {
   ActiveSession,
   ArchivedTab,
@@ -38,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   tabCountAlert: false,
   tabCountAlertThreshold: 30,
+  archiveLimit: 500,
 };
 
 export const PRESET_TAG_DEFS: TagDef[] = [
@@ -80,93 +95,140 @@ export const DEFAULT_WORKSPACES: Workspace[] = [
   },
 ];
 
-const ALL_KEYS = [
+export const ALL_KEYS = [
   'tabs', 'archivedTabs', 'settings', 'lastSync',
   'duplicates', 'sessions', 'urlTags', 'tagDefinitions',
   'workspaces', 'focusState', 'timeTracking',
   'activeSession', 'lastSeenAt',
-  'tabNotes', 'closedTabs',
-  'schemaVersion',
-] as const;
+  'tabNotes', 'closedTabs', 'schemaVersion',
+] as const satisfies readonly StorageKey[];
+
+// ─── Hidratación por key ─────────────────────────────────────────────────────
+
+// `settings` se mergea y no se reemplaza: un usuario viejo tiene guardadas las
+// claves que existían entonces, y las nuevas tienen que aparecer con su default
+// sin pisar las suyas. Por eso el hidratador es una función y no un valor.
+registerHydrators({
+  tabs:           (r) => (r as StorageData['tabs'])           ?? {},
+  archivedTabs:   (r) => (r as StorageData['archivedTabs'])   ?? [],
+  settings:       (r) => ({ ...DEFAULT_SETTINGS, ...((r as Partial<Settings> | undefined) ?? {}) }),
+  lastSync:       (r) => (r as number)                        ?? 0,
+  duplicates:     (r) => (r as StorageData['duplicates'])     ?? [],
+  sessions:       (r) => (r as StorageData['sessions'])       ?? [],
+  urlTags:        (r) => (r as StorageData['urlTags'])        ?? {},
+  tagDefinitions: (r) => (r as StorageData['tagDefinitions']) ?? PRESET_TAG_DEFS,
+  workspaces:     (r) => (r as StorageData['workspaces'])     ?? DEFAULT_WORKSPACES,
+  focusState:     (r) => (r as StorageData['focusState'])     ?? null,
+  timeTracking:   (r) => (r as StorageData['timeTracking'])   ?? [],
+  activeSession:  (r) => (r as StorageData['activeSession'])  ?? null,
+  lastSeenAt:     (r) => (r as number)                        ?? 0,
+  tabNotes:       (r) => (r as StorageData['tabNotes'])       ?? {},
+  closedTabs:     (r) => (r as StorageData['closedTabs'])     ?? [],
+  schemaVersion:  (r) => (r as number)                        ?? SCHEMA_VERSION,
+});
 
 // ─── Migraciones ─────────────────────────────────────────────────────────────
 
-// Una vez por contexto alcanza: después del primer write la versión ya está en
-// storage y migrate() corta en la comparación. El flag sólo evita que una
-// ráfaga de lecturas concurrentes al arrancar escriba el mismo patch N veces.
-let schemaChecked = false;
+// Una sola vez por contexto. La promesa compartida evita que una ráfaga de
+// lecturas al arrancar dispare N veces el mismo chequeo; las migraciones son
+// idempotentes igual, porque el popup y el worker migran sin coordinarse.
+let migrationCheck: Promise<void> | null = null;
+
+export function ensureMigrated(): Promise<void> {
+  return (migrationCheck ??= (async () => {
+    // Sólo las keys que las migraciones declaran, más la versión. Antes esto
+    // leía el storage entero, que era el patrón que esta capa vino a sacar.
+    const needed = new Set<StorageKey>(['schemaVersion']);
+    for (const migration of MIGRATIONS) for (const key of migration.keys) needed.add(key);
+
+    const raw = await read([...needed]);
+    const result = migrate(raw as Record<string, unknown>);
+    if (!result) return;
+
+    console.info(
+      `[TabZero] storage: migrando v${result.from} a v${SCHEMA_VERSION}`,
+      pendingMigrations(result.from).map((m) => m.describe),
+    );
+    await write(result.patch as Partial<StorageData>);
+  })());
+}
+
+// ─── Lectura ─────────────────────────────────────────────────────────────────
+
+/** Lectura parcial. Migra una sola vez antes de la primera lectura del contexto. */
+export async function readKeys<K extends StorageKey>(
+  keys: readonly K[],
+): Promise<Pick<StorageData, K>> {
+  await ensureMigrated();
+  return read(keys);
+}
+
+/** Una sola key, sin destructuring en el call site. */
+export async function readKey<K extends StorageKey>(key: K): Promise<StorageData[K]> {
+  return (await readKeys([key]))[key];
+}
 
 /**
- * Deja el storage crudo en la versión de este build. Devuelve el crudo ya
- * migrado, para que quien llamó no lea la forma vieja que acaba de reemplazar.
+ * Todo el storage. Sólo para el export y el diagnóstico.
+ *
+ * Ningún camino de la app debería llamarla: leer 16 keys para usar una es
+ * exactamente lo que esta capa vino a sacar. Si aparece adentro de una
+ * operación, es un bug.
  */
-async function applyMigrations(raw: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (schemaChecked) return raw;
-  const result = migrate(raw);
-  schemaChecked = true;
-  if (!result) return raw;
-
-  console.info(
-    `[TabZero] storage: migrando v${result.from} → v${SCHEMA_VERSION}`,
-    pendingMigrations(result.from).map((m) => m.describe),
-  );
-  await set(result.patch as Partial<StorageData>);
-  return { ...raw, ...result.patch };
+export function readAll(): Promise<StorageData> {
+  return readKeys(ALL_KEYS);
 }
 
-// ─── Read ────────────────────────────────────────────────────────────────────
-
-export function getStorage(): Promise<StorageData> {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([...ALL_KEYS], async (raw) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- storage crudo:
-      // la forma la imponen los ?? de abajo, igual que antes de las migraciones.
-      const result = (await applyMigrations(raw as Record<string, unknown>)) as Record<string, any>;
-      resolve({
-        tabs:           result['tabs']           ?? {},
-        archivedTabs:   result['archivedTabs']   ?? [],
-        settings:       { ...DEFAULT_SETTINGS, ...(result['settings'] ?? {}) },
-        lastSync:       result['lastSync']       ?? 0,
-        duplicates:     result['duplicates']     ?? [],
-        sessions:       result['sessions']       ?? [],
-        urlTags:        result['urlTags']        ?? {},
-        tagDefinitions: result['tagDefinitions'] ?? PRESET_TAG_DEFS,
-        workspaces:     result['workspaces']     ?? DEFAULT_WORKSPACES,
-        focusState:     result['focusState']     ?? null,
-        timeTracking:   result['timeTracking']   ?? [],
-        activeSession:  result['activeSession']  ?? null,
-        lastSeenAt:     result['lastSeenAt']     ?? 0,
-        tabNotes:       result['tabNotes']       ?? {},
-        closedTabs:     result['closedTabs']     ?? [],
-        schemaVersion:  (result['schemaVersion'] as number | undefined) ?? SCHEMA_VERSION,
-      });
-    });
-  });
-}
-
-// ─── Generic set ─────────────────────────────────────────────────────────────
-
-function set(data: Partial<StorageData>): Promise<void> {
-  return new Promise((resolve) => chrome.storage.local.set(data, resolve));
+/** Uso de cuota, desglosado por key. */
+export function getStorageUsage() {
+  return usage(ALL_KEYS);
 }
 
 // ─── Tabs ────────────────────────────────────────────────────────────────────
 
-export async function upsertTabRecord(tab: TabRecord): Promise<void> {
-  const { tabs } = await getStorage();
-  tabs[tab.id] = tab;
-  await set({ tabs, lastSync: Date.now() });
+export function upsertTabRecord(tab: TabRecord): Promise<void> {
+  return update(['tabs'], ({ tabs }) => ({
+    tabs: { ...tabs, [tab.id]: tab },
+    lastSync: Date.now(),
+  }));
 }
 
-export async function removeTabRecord(tabId: number): Promise<void> {
-  const { tabs } = await getStorage();
-  delete tabs[tabId];
-  await set({ tabs, lastSync: Date.now() });
+export function removeTabRecord(tabId: number): Promise<void> {
+  return update(['tabs'], ({ tabs }) => {
+    if (!tabs[tabId]) return null;
+    const next = { ...tabs };
+    delete next[tabId];
+    return { tabs: next, lastSync: Date.now() };
+  });
 }
 
-export async function archiveTab(tab: TabRecord): Promise<void> {
-  const { tabs, archivedTabs } = await getStorage();
-  const entry: ArchivedTab = {
+export function updateTabSummary(tabId: number, summary: string): Promise<void> {
+  return update(['tabs'], ({ tabs }) => {
+    const tab = tabs[tabId];
+    if (!tab) return null;
+    const next = { ...tab, summary };
+    delete next.summaryError; // un resumen bueno pisa el fallo anterior
+    return { tabs: { ...tabs, [tabId]: next } };
+  });
+}
+
+export function setTabSummaryError(tabId: number, error: SummaryFailure): Promise<void> {
+  return update(['tabs'], ({ tabs }) => {
+    const tab = tabs[tabId];
+    if (!tab || tab.summaryError === error) return null;
+    return { tabs: { ...tabs, [tabId]: { ...tab, summaryError: error } } };
+  });
+}
+
+// ─── Archivo ─────────────────────────────────────────────────────────────────
+
+export const ARCHIVE_LIMIT_DEFAULT = 500;
+
+/** Fracción del tope a partir de la cual conviene avisar, antes de perder nada. */
+export const ARCHIVE_WARN_RATIO = 0.9;
+
+function toArchived(tab: TabRecord): ArchivedTab {
+  return {
     id:           crypto.randomUUID(),
     title:        tab.title,
     url:          tab.url,
@@ -176,131 +238,174 @@ export async function archiveTab(tab: TabRecord): Promise<void> {
     summary:      tab.summary,
     tags:         tab.tags,
   };
-  delete tabs[tab.id];
-  archivedTabs.unshift(entry);
-  await set({ tabs, archivedTabs, lastSync: Date.now() });
 }
 
-export async function deleteArchivedTab(id: string): Promise<void> {
-  const { archivedTabs } = await getStorage();
-  await set({ archivedTabs: archivedTabs.filter((t) => t.id !== id) });
+/**
+ * Poda LRU: se van los de `archivedAt` más viejo.
+ *
+ * Pura y exportada para testearla sin chrome. No asume que la lista venga
+ * ordenada — el orden natural es "más nuevo primero", pero una lista importada
+ * o editada a mano puede venir de cualquier forma, y cortar por posición ahí
+ * borraría entradas nuevas.
+ */
+export function pruneArchive(
+  archived: ArchivedTab[],
+  limit: number,
+): { kept: ArchivedTab[]; pruned: number } {
+  if (limit <= 0) return { kept: [], pruned: archived.length };
+  if (archived.length <= limit) return { kept: archived, pruned: 0 };
+  const kept = [...archived].sort((a, b) => b.archivedAt - a.archivedAt).slice(0, limit);
+  return { kept, pruned: archived.length - limit };
+}
+
+/**
+ * Archiva N tabs en UNA operación: una lectura, una escritura.
+ *
+ * El singular es el plural de uno. La versión anterior se llamaba dentro de un
+ * bucle desde BULK_ARCHIVE y desde el auto-archivado de syncAllTabs, y cada
+ * iteración leía el storage entero y reescribía el mapa `tabs` completo.
+ *
+ * Devuelve cuántas entradas podó, para que el llamador pueda avisar.
+ */
+export function archiveTabs(list: TabRecord[]): Promise<{ pruned: number; total: number }> {
+  let pruned = 0;
+  let total = 0;
+  return update(['tabs', 'archivedTabs', 'settings'], ({ tabs, archivedTabs, settings }) => {
+    if (list.length === 0) return null;
+
+    const nextTabs = { ...tabs };
+    const entries: ArchivedTab[] = [];
+    for (const tab of list) {
+      delete nextTabs[tab.id];
+      entries.push(toArchived(tab));
+    }
+
+    const limit = settings.archiveLimit ?? ARCHIVE_LIMIT_DEFAULT;
+    const result = pruneArchive([...entries, ...archivedTabs], limit);
+    pruned = result.pruned;
+    total = result.kept.length;
+
+    return { tabs: nextTabs, archivedTabs: result.kept, lastSync: Date.now() };
+  }).then(() => ({ pruned, total }));
+}
+
+export function archiveTab(tab: TabRecord): Promise<{ pruned: number; total: number }> {
+  return archiveTabs([tab]);
+}
+
+export function deleteArchivedTab(id: string): Promise<void> {
+  return update(['archivedTabs'], ({ archivedTabs }) => ({
+    archivedTabs: archivedTabs.filter((t) => t.id !== id),
+  }));
 }
 
 export async function restoreArchivedTab(id: string): Promise<string | null> {
-  const { archivedTabs } = await getStorage();
-  const tab = archivedTabs.find((t) => t.id === id);
-  if (!tab) return null;
-  await set({ archivedTabs: archivedTabs.filter((t) => t.id !== id) });
-  return tab.url;
+  let url: string | null = null;
+  await update(['archivedTabs'], ({ archivedTabs }) => {
+    const tab = archivedTabs.find((t) => t.id === id);
+    if (!tab) return null;
+    url = tab.url;
+    return { archivedTabs: archivedTabs.filter((t) => t.id !== id) };
+  });
+  return url;
 }
 
-export async function clearArchive(): Promise<void> {
-  await set({ archivedTabs: [] });
+export function clearArchive(): Promise<void> {
+  return write({ archivedTabs: [] });
 }
 
-export async function updateTabSummary(tabId: number, summary: string): Promise<void> {
-  const { tabs } = await getStorage();
-  if (tabs[tabId]) {
-    tabs[tabId]!.summary = summary;
-    delete tabs[tabId]!.summaryError; // un resumen bueno pisa el fallo anterior
-    await set({ tabs });
-  }
-}
-
-/** Deja anotado por qué no se pudo resumir. No-op si ya está anotado igual. */
-export async function setTabSummaryError(tabId: number, error: SummaryFailure): Promise<void> {
-  const { tabs } = await getStorage();
-  const tab = tabs[tabId];
-  if (!tab || tab.summaryError === error) return;
-  tab.summaryError = error;
-  await set({ tabs });
+export function updateArchivedTabTitle(id: string, title: string): Promise<void> {
+  return update(['archivedTabs'], ({ archivedTabs }) => ({
+    archivedTabs: archivedTabs.map((t) => (t.id === id ? { ...t, title } : t)),
+  }));
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────
 
-export async function updateSettings(patch: Partial<Settings>): Promise<void> {
-  const { settings } = await getStorage();
-  await set({ settings: { ...settings, ...patch } });
+export function updateSettings(patch: Partial<Settings>): Promise<void> {
+  return update(['settings'], ({ settings }) => ({ settings: { ...settings, ...patch } }));
 }
 
-// ─── Tags (Feature 5) ────────────────────────────────────────────────────────
+// ─── Reemplazos totales ──────────────────────────────────────────────────────
+// Reciben el valor entero, así que no leen antes: no hay RMW que serializar.
 
-export async function saveUrlTags(urlTags: Record<string, string[]>): Promise<void> {
-  await set({ urlTags });
+export const saveUrlTags = (urlTags: Record<string, string[]>) => write({ urlTags });
+export const saveTagDefinitions = (tagDefinitions: TagDef[]) => write({ tagDefinitions });
+export const saveDuplicates = (duplicates: DuplicateGroup[]) => write({ duplicates });
+export const saveSessions = (sessions: SavedSession[]) => write({ sessions });
+export const saveWorkspaces = (workspaces: Workspace[]) => write({ workspaces });
+export const saveFocusState = (focusState: FocusState | null) => write({ focusState });
+export const saveTimeTracking = (timeTracking: TimeEntry[]) => write({ timeTracking });
+
+/** RMW sobre timeTracking: purgar y acumular sin leer nada más. */
+export function updateTimeTracking(mutate: (current: TimeEntry[]) => TimeEntry[]): Promise<void> {
+  return update(['timeTracking'], ({ timeTracking }) => ({ timeTracking: mutate(timeTracking) }));
+}
+export const saveActiveSession = (activeSession: ActiveSession | null) => write({ activeSession });
+export const saveLastSeenAt = (lastSeenAt: number) => write({ lastSeenAt });
+export const saveTabNotes = (tabNotes: Record<string, string>) => write({ tabNotes });
+export const saveClosedTabs = (closedTabs: ClosedTab[]) => write({ closedTabs });
+
+// ─── Historial de cerradas ───────────────────────────────────────────────────
+
+export const CLOSED_TABS_LIMIT = 30;
+
+export function pushClosedTab(tab: { title: string; url: string; favIconUrl?: string }): Promise<void> {
+  return update(['closedTabs'], ({ closedTabs }) => {
+    const entry: ClosedTab = {
+      id: crypto.randomUUID(),
+      title: tab.title,
+      url: tab.url,
+      favIconUrl: tab.favIconUrl,
+      closedAt: Date.now(),
+    };
+    return { closedTabs: [entry, ...closedTabs].slice(0, CLOSED_TABS_LIMIT) };
+  });
 }
 
-export async function saveTagDefinitions(tagDefinitions: TagDef[]): Promise<void> {
-  await set({ tagDefinitions });
-}
+// ─── Declaración para el test de partición ───────────────────────────────────
 
-// ─── Duplicates (Feature 1) ──────────────────────────────────────────────────
+/**
+ * Qué keys escribe cada mutador exportado.
+ *
+ * No es documentación: `storage.partition.test.ts` la usa para verificar que
+ * ningún archivo del popup importe un mutador de keys del background, y que
+ * ningún export de este módulo quede sin clasificar. Agregar un mutador y
+ * olvidarse de anotarlo acá rompe la suite.
+ */
+export const MUTATOR_KEYS = {
+  upsertTabRecord:        ['tabs'],
+  removeTabRecord:        ['tabs'],
+  updateTabSummary:       ['tabs'],
+  setTabSummaryError:     ['tabs'],
+  archiveTabs:            ['tabs', 'archivedTabs'],
+  archiveTab:             ['tabs', 'archivedTabs'],
+  deleteArchivedTab:      ['archivedTabs'],
+  restoreArchivedTab:     ['archivedTabs'],
+  clearArchive:           ['archivedTabs'],
+  updateArchivedTabTitle: ['archivedTabs'],
+  pushClosedTab:          ['closedTabs'],
+  saveClosedTabs:         ['closedTabs'],
+  saveDuplicates:         ['duplicates'],
+  saveFocusState:         ['focusState'],
+  saveTimeTracking:       ['timeTracking'],
+  updateTimeTracking:     ['timeTracking'],
+  saveActiveSession:      ['activeSession'],
+  saveLastSeenAt:         ['lastSeenAt'],
+  updateSettings:         ['settings'],
+  saveUrlTags:            ['urlTags'],
+  saveTabNotes:           ['tabNotes'],
+  saveSessions:           ['sessions'],
+  saveWorkspaces:         ['workspaces'],
+  saveTagDefinitions:     ['tagDefinitions'],
+  write:                  [],  // genérica: el chequeo lo hace en runtime
+} as const satisfies Record<string, readonly StorageKey[]>;
 
-export async function saveDuplicates(duplicates: DuplicateGroup[]): Promise<void> {
-  await set({ duplicates });
-}
+/** Exports de este módulo que no escriben nada. */
+export const NON_MUTATORS = [
+  'DEFAULT_SETTINGS', 'PRESET_TAG_DEFS', 'DEFAULT_WORKSPACES', 'ALL_KEYS',
+  'ARCHIVE_LIMIT_DEFAULT', 'ARCHIVE_WARN_RATIO', 'CLOSED_TABS_LIMIT',
+  'ensureMigrated', 'readKeys', 'readKey', 'readAll', 'getStorageUsage',
+  'pruneArchive', 'StorageError', 'PartitionError', 'onStorageError',
+] as const;
 
-// ─── Sessions (Feature 4) ────────────────────────────────────────────────────
-
-export async function saveSessions(sessions: SavedSession[]): Promise<void> {
-  await set({ sessions });
-}
-
-// ─── Workspaces (Feature 3) ──────────────────────────────────────────────────
-
-export async function saveWorkspaces(workspaces: Workspace[]): Promise<void> {
-  await set({ workspaces });
-}
-
-// ─── Focus Mode (Feature 6) ──────────────────────────────────────────────────
-
-export async function saveFocusState(focusState: FocusState | null): Promise<void> {
-  await set({ focusState });
-}
-
-// ─── Time Tracking (Feature 7) ───────────────────────────────────────────────
-
-export async function saveTimeTracking(timeTracking: TimeEntry[]): Promise<void> {
-  await set({ timeTracking });
-}
-
-export async function saveActiveSession(activeSession: ActiveSession | null): Promise<void> {
-  await set({ activeSession });
-}
-
-export async function saveLastSeenAt(lastSeenAt: number): Promise<void> {
-  await set({ lastSeenAt });
-}
-
-// ─── Tab Notes ───────────────────────────────────────────────────────────────
-
-export async function saveTabNotes(tabNotes: Record<string, string>): Promise<void> {
-  await set({ tabNotes });
-}
-
-// ─── Closed Tabs History ─────────────────────────────────────────────────────
-
-const CLOSED_TABS_LIMIT = 30;
-
-export async function pushClosedTab(tab: { title: string; url: string; favIconUrl?: string }): Promise<void> {
-  const { closedTabs } = await getStorage();
-  const entry: ClosedTab = {
-    id: crypto.randomUUID(),
-    title: tab.title,
-    url: tab.url,
-    favIconUrl: tab.favIconUrl,
-    closedAt: Date.now(),
-  };
-  const updated = [entry, ...closedTabs].slice(0, CLOSED_TABS_LIMIT);
-  await set({ closedTabs: updated });
-}
-
-export async function saveClosedTabs(closedTabs: ClosedTab[]): Promise<void> {
-  await set({ closedTabs });
-}
-
-// ─── Archived tab title edit ─────────────────────────────────────────────────
-
-export async function updateArchivedTabTitle(id: string, title: string): Promise<void> {
-  const { archivedTabs } = await getStorage();
-  await set({ archivedTabs: archivedTabs.map((t) => t.id === id ? { ...t, title } : t) });
-}

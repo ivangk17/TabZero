@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   archiveTab as archiveTabStorage,
-  clearArchive,
-  deleteArchivedTab,
-  getStorage,
-  restoreArchivedTab,
-  saveClosedTabs,
+
+  onStorageError,
+  readAll,
+
   saveTabNotes,
   saveTagDefinitions,
   saveSessions,
   saveUrlTags,
   saveWorkspaces,
-  updateArchivedTabTitle,
   updateSettings,
 } from '../lib/storage';
 import { toggleTag } from '../services/tagManager';
@@ -80,6 +78,9 @@ interface UseTabsReturn {
   endFocus: () => void;
   // Feature 7: Time Tracking
   timeTracking: TimeEntry[];
+  /** Último fallo de escritura, para mostrarlo. null si no hubo. */
+  storageError: string | null;
+  dismissStorageError: () => void;
   // Feature 8: Notes
   tabNotes: Record<string, string>;
   saveNote: (url: string, note: string) => Promise<void>;
@@ -114,12 +115,25 @@ export function useTabs(): UseTabsReturn {
   const [focusState, setFocusState]     = useState<FocusState | null>(null);
   // Feature 7
   const [timeTracking, setTimeTracking] = useState<TimeEntry[]>([]);
+  // Un write que falla por cuota no puede quedar en la consola: es dato del
+  // usuario que no se guardó y sólo él puede liberar espacio.
+  const [storageError, setStorageError] = useState<string | null>(null);
   // Feature 8-9
   const [tabNotes, setTabNotes]         = useState<Record<string, string>>({});
   const [closedTabs, setClosedTabs]     = useState<ClosedTab[]>([]);
 
+  useEffect(() => {
+    onStorageError((error) => {
+      setStorageError(
+        error.quotaExceeded
+          ? 'Se llenó el espacio de la extensión. Lo último no se guardó. Bajá el tope del archivo en Configuración o limpiá el historial.'
+          : `No se pudo guardar: ${error.message}`,
+      );
+    });
+  }, []);
+
   const reload = useCallback(async () => {
-    const data = await getStorage();
+    const data = await readAll();
     setAllTabs(data.tabs);
     setArchived(data.archivedTabs);
     setSettings(data.settings);
@@ -165,19 +179,21 @@ export function useTabs(): UseTabsReturn {
     await reload();
   }, [reload]);
 
+  // archivedTabs y closedTabs son del background: el popup pide por mensaje en
+  // vez de escribir. Es lo que hace que la partición de lib/storageKeys.ts sea
+  // real y no una convención — write() tira si el popup las toca.
   const deleteFromArchive = useCallback(async (id: string) => {
-    await deleteArchivedTab(id);
+    await chrome.runtime.sendMessage({ type: 'DELETE_ARCHIVED', id }).catch(() => undefined);
     await reload();
   }, [reload]);
 
   const restoreFromArchive = useCallback(async (id: string) => {
-    const url = await restoreArchivedTab(id);
-    if (url) chrome.tabs.create({ url });
+    await chrome.runtime.sendMessage({ type: 'RESTORE_ARCHIVED', id }).catch(() => undefined);
     await reload();
   }, [reload]);
 
   const clearAllArchive = useCallback(async () => {
-    await clearArchive();
+    await chrome.runtime.sendMessage({ type: 'CLEAR_ARCHIVE' }).catch(() => undefined);
     await reload();
   }, [reload]);
 
@@ -276,7 +292,7 @@ export function useTabs(): UseTabsReturn {
   }, []);
 
   const clearClosedHistory = useCallback(async () => {
-    await saveClosedTabs([]);
+    await chrome.runtime.sendMessage({ type: 'CLEAR_CLOSED' }).catch(() => undefined);
     await reload();
   }, [reload]);
 
@@ -289,7 +305,7 @@ export function useTabs(): UseTabsReturn {
   // ─── Feature 11: Edit archived title ────────────────────────────────────────
 
   const editArchivedTitle = useCallback(async (id: string, title: string) => {
-    await updateArchivedTabTitle(id, title);
+    await chrome.runtime.sendMessage({ type: 'RENAME_ARCHIVED', id, title }).catch(() => undefined);
     await reload();
   }, [reload]);
 
@@ -368,6 +384,8 @@ export function useTabs(): UseTabsReturn {
     startFocus,
     endFocus,
     timeTracking,
+    storageError,
+    dismissStorageError: () => setStorageError(null),
     tabNotes,
     saveNote,
     closedTabs,

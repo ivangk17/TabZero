@@ -6,31 +6,54 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 npm run build        # tsc + vite build → dist/ (load in Chrome)
+npm run test         # vitest run
 npm run typecheck    # type-check without emitting
 npm run dev          # vite dev server (popup UI only, no Chrome APIs)
 ```
 
 After any build, reload the extension manually: `chrome://extensions/` → TabZero → ↻.
 
+**A phase is validated with `npm run build`, never with `npm run typecheck`.**
+`typecheck` only runs `tsc`, which is the first half of the build — it passes
+happily while the Vite/Rollup half is broken. That is exactly how a dangling
+entry pointing at a deleted file went unnoticed for several commits. `build`
+runs both halves, so it is the only command that proves `dist/` still exists.
+
+Two more things `build` does not cover, because nothing local does:
+
+- **The manifest is not type-checked.** It can reference a file the build no
+  longer emits and everything stays green — Chrome is the first thing that
+  complains, by refusing to load the extension.
+- **Nothing in `src/background/` has test coverage.** The state machines
+  (`timerTracker`, `focusMode`) are tested in isolation; the wiring to
+  `chrome.*` is only ever exercised by loading `dist/` by hand.
+
 ## Architecture
 
 TabZero is a Chrome Extension (Manifest V3) built with React 18 + Vite + TypeScript (strict).
 
-### Three entry points (defined in `vite.config.ts`)
+### Two entry points (defined in `vite.config.ts`)
 | Entry | Output | Role |
 |---|---|---|
 | `popup.html` | `dist/assets/…` | React UI, 400×580px |
 | `src/background/index.ts` | `dist/background.js` | Service worker |
-| `src/content/index.ts` | `dist/content.js` | Injected into all pages |
+
+**There is no content script.** It was removed: the Focus overlay is injected on
+demand by the background worker via `chrome.scripting.executeScript`, and page
+text for summaries is read the same way. Adding a persistent content script back
+means `content_scripts` with `matches: ["<all_urls>"]` in the manifest, which is
+the install-time warning the permission work went out of its way to remove — see
+`DECISIONS.md`.
 
 `manifest.json` is NOT in `public/` — a custom Vite plugin copies it to `dist/` on build.
 
 ### Data flow
 - **Background service worker** runs a `tz-sync` alarm every 1 min: reads Chrome tabs API → classifies each tab → assigns workspaces → populates tags → detects duplicates → writes to `chrome.storage.local`.
 - **Popup** reads everything from `chrome.storage.local` via `useTabs` hook. It never calls Chrome tabs API directly — it always goes through storage or sends a `BgMessage` to the background worker.
-- **Content script** only handles two things: responding to `GET_PAGE_CONTENT` messages, and rendering the Focus Mode overlay.
+- **Focus overlay** is injected by the background on `tabs.onUpdated` / `tabs.onActivated`, with `allFrames: true` so media inside embeds gets paused too. `enforceOnTab()` is symmetric: it paints when `isSiteBlocked` says so and unpaints when it does not — an SPA route change destroys no DOM, so the overlay only comes down if it is taken down.
 
 ### Key files
+- `DECISIONS.md` — **read this before changing time tracking, Focus, or permissions.** Why the code is shaped this way and what the discarded alternative broke. Also lists the known gaps that are deliberate, not forgotten.
 - `src/types/index.ts` — all shared types. `StorageData` is the single source of truth for what lives in storage.
 - `src/lib/storage.ts` — all `chrome.storage.local` reads/writes. `DEFAULT_SETTINGS` and `getStorage()` here.
 - `src/lib/ai.ts` — routes `generateTabSummary()` and `semanticSearch()` to Anthropic / OpenRouter / Gemini based on `settings.aiProvider`.
@@ -75,4 +98,10 @@ Dark terminal aesthetic. No UI library. CSS variables in `src/styles/globals.css
 - Tab summary page content: first 800 chars of `document.body.innerText`
 
 ### Manifest permissions
-`tabs`, `storage`, `alarms`, `scripting`, `windows`, `notifications`, `contextMenus`. Commands: `archive-current-tab` (Ctrl+Shift+X). Context menus are created in `setupContextMenus()` called on `onInstalled`.
+`tabs`, `storage`, `alarms`, `scripting`, `windows`, `notifications`, `contextMenus`.
+
+`host_permissions` holds only the four AI API hosts. `<all_urls>` is in
+`optional_host_permissions` and is requested at use time from `lib/permissions.ts`
+— Focus asks only for its distraction origins, summaries ask for the broad scope.
+`chrome.permissions.request()` needs a user gesture, so it can only be called
+from the popup, never from the background. Commands: `archive-current-tab` (Ctrl+Shift+X). Context menus are created in `setupContextMenus()` called on `onInstalled`.

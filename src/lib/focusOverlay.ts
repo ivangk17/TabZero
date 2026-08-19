@@ -93,13 +93,23 @@ export async function showOverlay(tabId: number, focusState: FocusState): Promis
   }
 }
 
+/**
+ * Take the overlay down on one tab.
+ *
+ * Failures are swallowed on purpose and are not reported like showOverlay's:
+ * a chrome:// page, a tab that navigated away, or an origin we hold no host
+ * permission for all fail here, and none of them is an enforcement failure —
+ * there is nothing to remove in the first place.
+ */
+export function hideOverlay(tabId: number): Promise<void> {
+  return chrome.scripting
+    .executeScript({ target: { tabId }, func: removeOverlay })
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
 /** Best-effort teardown across every open tab. Failures are expected and ignored. */
 export async function clearOverlayEverywhere(): Promise<void> {
   const tabs = await chrome.tabs.query({}).catch(() => []);
-  await Promise.all(tabs.map((t) =>
-    t.id === undefined
-      ? Promise.resolve()
-      : chrome.scripting.executeScript({ target: { tabId: t.id }, func: removeOverlay })
-          .catch(() => undefined)
-  ));
+  await Promise.all(tabs.map((t) => (t.id === undefined ? Promise.resolve() : hideOverlay(t.id))));
 }

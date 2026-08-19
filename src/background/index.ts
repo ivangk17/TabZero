@@ -14,7 +14,7 @@ import {
 } from '../lib/storage';
 import { getDomain, isSiteBlocked, todayString } from '../lib/utils';
 import { distractionOrigins } from '../lib/permissions';
-import { showOverlay } from '../lib/focusOverlay';
+import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
 import { matchWorkspace } from '../services/workspaceManager';
@@ -78,13 +78,26 @@ chrome.permissions.onRemoved.addListener(() => { void enforceFocusPermission(); 
 // …and revoked while it was dead, which onRemoved never sees.
 void enforceFocusPermission();
 
-/** Paint the overlay if this URL is off-limits right now. */
+/**
+ * Bring one tab in line with the focus rules: paint the overlay when its URL is
+ * off-limits, take it down when it is not.
+ *
+ * Symmetric on purpose. A full navigation destroys the DOM and the overlay with
+ * it, so painting alone looks correct — until an SPA swaps its route from a
+ * blocked URL back to an allowed one. That tears down no DOM, so the overlay
+ * only comes down if we take it down.
+ */
 async function enforceOnTab(tabId: number, url: string | undefined): Promise<void> {
   if (!url || !/^https?:/.test(url)) return;
   if (!(await isFocusActive())) return;
 
   const { focusState, settings } = await getStorage();
-  if (!focusState?.active || !isSiteBlocked(url, focusState, settings)) return;
+  if (!focusState?.active) return;
+
+  if (!isSiteBlocked(url, focusState, settings)) {
+    await hideOverlay(tabId);
+    return;
+  }
 
   if (await showOverlay(tabId, focusState) === 'blocked') await enforceFocusPermission();
 }

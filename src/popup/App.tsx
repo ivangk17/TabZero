@@ -10,6 +10,7 @@ import { exportSessionAsJson, formatSessionDate } from '../services/sessionManag
 import { createWorkspace, WORKSPACE_COLORS } from '../services/workspaceManager';
 import { focusMinutesRemaining, formatFocusTimer } from '../services/focusMode';
 import {
+  getTodayStats,
   getTopSites,
   getWeeklyStatsWithClassification,
   getDomainSecondsToday,
@@ -58,7 +59,7 @@ function Dot({ status }: { status: string }) {
 // ─── Badge (filter bar) ───────────────────────────────────────────────────────
 
 function Badge({ label, color, active, count, onClick }: {
-  label: string; color: string; active: boolean; count: number; onClick: () => void;
+  label: string; color: string; active: boolean; count: number | string; onClick: () => void;
 }) {
   return (
     <button onClick={onClick} style={{
@@ -1503,7 +1504,11 @@ export default function App() {
 
   const dupCount = duplicates.reduce((s, g) => s + g.tabIds.length - 1, 0);
 
-  const filters: { key: FilterStatus; label: string; count: number; color: string }[] = [
+  // STATS muestra tiempo, no un conteo: es el número que se quiere ver de un
+  // vistazo, y la vista de detalle ya desglosa por sitio.
+  const secondsToday = [...getTodayStats(timeTracking).values()].reduce((a, b) => a + b, 0);
+
+  const filters: { key: FilterStatus; label: string; count: number | string; color: string }[] = [
     { key: 'active',     label: 'OPEN',       count: stats.active,    color: 'var(--active)'   },
     { key: 'all',        label: 'ALL',        count: stats.total,     color: 'var(--text-secondary)' },
     { key: 'dormant',    label: 'DORMANT',    count: stats.dormant,   color: 'var(--dormant)'  },
@@ -1512,7 +1517,7 @@ export default function App() {
     { key: 'closed',     label: 'HISTORY',    count: closedTabs.length, color: '#FF9500' },
     { key: 'workspaces', label: 'SPACES',     count: workspaces.length, color: 'var(--accent)' },
     { key: 'sessions',   label: 'SESSIONS',   count: sessions.length, color: '#FF9500' },
-    { key: 'stats',      label: 'STATS',      count: 0,               color: '#4AFF7A' },
+    { key: 'stats',      label: 'STATS',      count: formatDuration(secondsToday), color: '#4AFF7A' },
   ];
 
   function requestSummary(tabId: number) {

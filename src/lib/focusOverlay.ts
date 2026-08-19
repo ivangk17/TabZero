@@ -11,9 +11,42 @@ import type { FocusState } from '../types';
 
 export const OVERLAY_ID = 'tz-focus-overlay';
 
-/** Runs in the page. Keep self-contained — see the note above. */
+/**
+ * Runs in the page, in EVERY frame. Keep self-contained — see the note above.
+ *
+ * Two jobs con alcances distintos: pausar la media corre en todos los frames,
+ * porque un embed reproduce dentro de su iframe; el overlay se pinta sólo
+ * arriba, porque adentro de un iframe taparía el embed y no la página.
+ */
 function renderOverlay(args: { minutesLeft: number | null }): void {
   const ID = 'tz-focus-overlay';
+  const FLAG = 'tzFocusPaused';
+  const root = document.documentElement;
+
+  // El listener se instala una vez por frame y queda: no hay forma de sacarlo
+  // desde otra inyección. Lo que se prende y apaga es el flag que consulta.
+  const w = window as unknown as { __tzFocusHooked?: boolean };
+  if (!w.__tzFocusHooked) {
+    w.__tzFocusHooked = true;
+    // En captura: los eventos de media no burbujean, así que en la fase de
+    // burbujeo nunca llegarían a document.
+    document.addEventListener('play', (ev) => {
+      if (document.documentElement.dataset[FLAG] !== '1') return;
+      const el = ev.target as HTMLMediaElement | null;
+      if (el && typeof el.pause === 'function') el.pause();
+    }, true);
+  }
+  // Prendido antes de pausar: una SPA que llama play() al cambiar de ruta
+  // encuentra el listener ya armado.
+  root.dataset[FLAG] = '1';
+
+  for (const m of Array.from(document.querySelectorAll('video, audio'))) {
+    // Sólo pause(). Tocar muted o sacar el elemento deja la página rota
+    // después de Focus, y no se reanuda nada al salir: se deja de re-pausar.
+    (m as HTMLMediaElement).pause();
+  }
+
+  if (window.top !== window) return;
   if (document.getElementById(ID)) return;
 
   const overlay = document.createElement('div');
@@ -60,8 +93,11 @@ function renderOverlay(args: { minutesLeft: number | null }): void {
   (document.body ?? document.documentElement).appendChild(overlay);
 }
 
-/** Runs in the page. Keep self-contained — see the note above. */
+/** Runs in the page, in every frame. Keep self-contained — see the note above. */
 function removeOverlay(): void {
+  // Apaga el re-pausado. Lo que ya se pausó queda pausado: reanudar solo
+  // arrancaría video en una pestaña que el usuario dejó quieta.
+  delete document.documentElement.dataset['tzFocusPaused'];
   document.getElementById('tz-focus-overlay')?.remove();
 }
 
@@ -72,6 +108,13 @@ export type InjectResult = 'injected' | 'not-injectable' | 'blocked';
  * Paint the overlay on one tab. Returns why it failed, so callers can tell a
  * chrome:// page (expected, harmless) from a missing host permission (the
  * whole feature is broken and the user has to know).
+ *
+ * HUECO CONOCIDO — allFrames sólo alcanza los frames de orígenes concedidos.
+ * Con <all_urls> opcional tenemos permiso sobre los sitios de distracción y
+ * nada más, así que un embed servido desde otro dominio (un player de un CDN,
+ * un iframe de terceros) no recibe la inyección y sigue sonando abajo del
+ * overlay. Chrome saltea esos frames en silencio: no hay error que reportar.
+ * Cerrarlo pide <all_urls> concedido, que es justo lo que dejamos de exigir.
  */
 export async function showOverlay(tabId: number, focusState: FocusState): Promise<InjectResult> {
   const minutesLeft = focusState.pomodoroEnabled && focusState.durationMinutes > 0
@@ -80,7 +123,7 @@ export async function showOverlay(tabId: number, focusState: FocusState): Promis
 
   try {
     await chrome.scripting.executeScript({
-      target: { tabId },
+      target: { tabId, allFrames: true },
       func: renderOverlay,
       args: [{ minutesLeft }],
       injectImmediately: true,
@@ -103,7 +146,7 @@ export async function showOverlay(tabId: number, focusState: FocusState): Promis
  */
 export function hideOverlay(tabId: number): Promise<void> {
   return chrome.scripting
-    .executeScript({ target: { tabId }, func: removeOverlay })
+    .executeScript({ target: { tabId, allFrames: true }, func: removeOverlay })
     .then(() => undefined)
     .catch(() => undefined);
 }

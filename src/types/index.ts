@@ -204,5 +204,14 @@ export type BgMessage =
   | { type: 'RESTORE_ARCHIVED'; id: string }
   | { type: 'CLEAR_ARCHIVE' }
   | { type: 'RENAME_ARCHIVED'; id: string; title: string }
-  | { type: 'CLEAR_CLOSED' };
+  | { type: 'CLEAR_CLOSED' }
+  // Las seis keys que la UI escribía directo. El side panel es por ventana, así
+  // que dos ventanas serían dos escritores de las mismas keys sin lock entre
+  // ellos. Ahora escribe sólo el background. Ver DECISIONS.md.
+  | { type: 'SAVE_SETTINGS'; patch: Partial<Settings> }
+  | { type: 'SAVE_WORKSPACES'; workspaces: Workspace[] }
+  | { type: 'SAVE_SESSIONS'; sessions: SavedSession[] }
+  | { type: 'SAVE_URL_TAGS'; urlTags: Record<string, string[]> }
+  | { type: 'SAVE_TAG_DEFS'; tagDefinitions: TagDef[] }
+  | { type: 'SAVE_TAB_NOTES'; tabNotes: Record<string, string> };
 

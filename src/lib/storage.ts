@@ -290,10 +290,6 @@ export function archiveTabs(list: TabRecord[]): Promise<{ pruned: number; total:
   }).then(() => ({ pruned, total }));
 }
 
-export function archiveTab(tab: TabRecord): Promise<{ pruned: number; total: number }> {
-  return archiveTabs([tab]);
-}
-
 export function deleteArchivedTab(id: string): Promise<void> {
   return update(['archivedTabs'], ({ archivedTabs }) => ({
     archivedTabs: archivedTabs.filter((t) => t.id !== id),
@@ -378,7 +374,6 @@ export const MUTATOR_KEYS = {
   updateTabSummary:       ['tabs'],
   setTabSummaryError:     ['tabs'],
   archiveTabs:            ['tabs', 'archivedTabs'],
-  archiveTab:             ['tabs', 'archivedTabs'],
   deleteArchivedTab:      ['archivedTabs'],
   restoreArchivedTab:     ['archivedTabs'],
   clearArchive:           ['archivedTabs'],

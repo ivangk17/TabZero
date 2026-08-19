@@ -11,10 +11,14 @@ export type StorageKey = keyof StorageData;
  * en silencio.
  *
  * La respuesta cara sería un mutex entre contextos. La barata es que cada key
- * tenga UN solo escritor: si nadie más la toca, no hay nada con qué correr una
- * carrera. Lo que quedaba contendido era `archivedTabs` — el background
- * archivaba y el popup borraba/restauraba — y se resolvió mandando esas tres
- * operaciones del popup por mensaje al background.
+ * tenga UN solo escritor, y ese escritor es el background: la UI pide por
+ * mensaje y no escribe nada.
+ *
+ * Antes la UI escribía seis keys directo, y funcionaba por un supuesto que ya
+ * no vale: que hubiera un solo popup. El side panel es POR VENTANA, así que dos
+ * ventanas abiertas son dos contextos de UI escribiendo las mismas keys — y el
+ * `update()` que serializa los RMW es una cola por contexto, ciega a la otra.
+ * Con todo ruteado al background el supuesto desaparece: hay un solo worker.
  *
  * Leer no está particionado. Leer nunca pierde una escritura.
  *
@@ -34,14 +38,16 @@ export const KEY_OWNER = {
   timeTracking:   'background',
   activeSession:  'background',
   lastSeenAt:     'background',
+  settings:       'background',
+  urlTags:        'background',
+  tabNotes:       'background',
+  sessions:       'background',
+  workspaces:     'background',
+  tagDefinitions: 'background',
 
-  settings:       'popup',
-  urlTags:        'popup',
-  tabNotes:       'popup',
-  sessions:       'popup',
-  workspaces:     'popup',
-  tagDefinitions: 'popup',
-
+  // Única excepción, y no es una escritura de feature: las migraciones corren
+  // en el contexto que lea primero, que puede ser la UI. Son idempotentes
+  // justamente para eso. Ver lib/migrations.ts.
   schemaVersion:  'any',
 } as const satisfies Record<StorageKey, KeyOwner>;
 

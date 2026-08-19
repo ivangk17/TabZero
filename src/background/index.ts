@@ -5,7 +5,13 @@ import {
   deleteArchivedTab,
   restoreArchivedTab,
   saveClosedTabs,
+  saveSessions,
+  saveTabNotes,
+  saveTagDefinitions,
+  saveUrlTags,
+  saveWorkspaces,
   updateArchivedTabTitle,
+  updateSettings,
   pushClosedTab,
   removeTabRecord,
   saveActiveSession,
@@ -27,7 +33,7 @@ import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
 import { matchWorkspace } from '../services/workspaceManager';
-import { checkFocusTimer, endFocusSession } from '../services/focusMode';
+import { checkFocusTimer, endFocusSession } from './focusSession';
 import { accumulateTime, createTracker, creditableSlices, purgeOldEntries } from '../services/timerTracker';
 import type { SessionSeed } from '../services/timerTracker';
 import type { BgMessage, FocusState, SummaryFailure, TabRecord } from '../types';
@@ -588,6 +594,30 @@ chrome.runtime.onMessage.addListener(
 
       case 'RENAME_ARCHIVED':
         updateArchivedTabTitle(message.id, message.title).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_SETTINGS':
+        updateSettings(message.patch).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_WORKSPACES':
+        saveWorkspaces(message.workspaces).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_SESSIONS':
+        saveSessions(message.sessions).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_URL_TAGS':
+        saveUrlTags(message.urlTags).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_TAG_DEFS':
+        saveTagDefinitions(message.tagDefinitions).then(() => sendResponse({ success: true }));
+        return true;
+
+      case 'SAVE_TAB_NOTES':
+        saveTabNotes(message.tabNotes).then(() => sendResponse({ success: true }));
         return true;
 
       case 'CLEAR_CLOSED':

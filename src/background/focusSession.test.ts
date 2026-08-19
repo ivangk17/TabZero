@@ -9,7 +9,7 @@ vi.mock('../lib/storage', () => ({
   saveFocusState: async (f: FocusState | null) => { await Promise.resolve(); focusState = f; },
 }));
 
-const { endFocusSession, ENDING_STALE_MS } = await import('./focusMode');
+const { endFocusSession, ENDING_STALE_MS } = await import('../background/focusSession');
 
 const created: string[] = [];
 /** Index at which chrome.tabs.create throws — stands in for the worker being killed. */

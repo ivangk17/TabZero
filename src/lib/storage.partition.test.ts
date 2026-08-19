@@ -46,25 +46,41 @@ function code(file: string): string {
     .join('\n');
 }
 
-const POPUP_FILES = [...filesUnder(join(SRC, 'popup')), ...filesUnder(join(SRC, 'hooks'))];
 const ALL_FILES = filesUnder(SRC);
 
-/** Mutadores que escriben al menos una key del background. */
+/** Separador de path según la plataforma, para no depender de / ni de \. */
+const isUnder = (file: string, dir: string) =>
+  file.split(/[\\/]/).includes(dir);
+
+/**
+ * Todo lo que no es el service worker ni la capa de storage: popup, panel,
+ * hooks, servicios. La capa se excluye porque es la que DEFINE los mutadores.
+ */
+const UI_FILES = ALL_FILES.filter(
+  (f) => !isUnder(f, 'background') && !/storage(Core|Keys)?\.ts$/.test(f),
+);
+
+/** Mutadores que escriben al menos una key del background: hoy, todos. */
 const BACKGROUND_ONLY = Object.entries(MUTATOR_KEYS)
   .filter(([, keys]) => (keys as readonly StorageKey[]).some((k) => KEY_OWNER[k] === 'background'))
   .map(([name]) => name);
 
+/** `foo as bar` importa `foo`. Sin esto un alias esquivaba el chequeo entero. */
+function importedName(spec: string): string {
+  return spec.trim().split(/\s+as\s+/)[0]!.replace(/^type\s+/, '').trim();
+}
+
 describe('la partición se cumple en el código, no sólo en runtime', () => {
-  it('ningún archivo del popup importa un mutador de keys del background', () => {
+  it('ningún archivo fuera del background importa un mutador', () => {
     const offenders: string[] = [];
 
-    for (const file of POPUP_FILES) {
+    for (const file of UI_FILES) {
       const source = code(file);
       // Sólo los imports desde la capa de storage; un nombre homónimo de otro
       // módulo no cuenta.
       for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*'[^']*lib\/storage'/g)) {
-        const imported = match[1]!.split(',').map((n) => n.trim().replace(/^type\s+/, ''));
-        for (const name of imported) {
+        for (const spec of match[1]!.split(',')) {
+          const name = importedName(spec);
           if (BACKGROUND_ONLY.includes(name)) {
             offenders.push(`${file.replace(SRC, 'src')} importa ${name}`);
           }
@@ -74,7 +90,7 @@ describe('la partición se cumple en el código, no sólo en runtime', () => {
 
     expect(
       offenders,
-      `El popup no puede escribir keys del background. Mandalo por BgMessage:\n${offenders.join('\n')}`,
+      `Sólo el background escribe storage. Mandalo por BgMessage:\n${offenders.join('\n')}`,
     ).toEqual([]);
   });
 
@@ -139,14 +155,15 @@ describe('la declaración no se puede quedar atrás', () => {
 });
 
 describe('trespassedKeys', () => {
-  it('deja pasar lo que el contexto posee', () => {
-    expect(trespassedKeys(['tabs', 'closedTabs'], 'background')).toEqual([]);
-    expect(trespassedKeys(['settings', 'urlTags'], 'popup')).toEqual([]);
+  it('el background puede escribir todo', () => {
+    expect(trespassedKeys(['tabs', 'closedTabs', 'settings', 'urlTags'], 'background')).toEqual([]);
   });
 
-  it('marca lo ajeno en los dos sentidos', () => {
+  it('la UI no puede escribir ninguna key de feature', () => {
+    // Incluidas las seis que escribía directo antes del side panel.
+    const antes = ['settings', 'urlTags', 'tabNotes', 'sessions', 'workspaces', 'tagDefinitions'];
+    expect(trespassedKeys(antes, 'popup')).toEqual(antes);
     expect(trespassedKeys(['archivedTabs'], 'popup')).toEqual(['archivedTabs']);
-    expect(trespassedKeys(['settings'], 'background')).toEqual(['settings']);
   });
 
   it("'any' pasa en los dos contextos — las migraciones corren donde llegue primero", () => {
@@ -161,6 +178,6 @@ describe('trespassedKeys', () => {
   });
 
   it('sólo devuelve las ofensoras, no el patch entero', () => {
-    expect(trespassedKeys(['tabs', 'settings', 'closedTabs'], 'background')).toEqual(['settings']);
+    expect(trespassedKeys(['schemaVersion', 'settings', 'tabs'], 'popup')).toEqual(['settings', 'tabs']);
   });
 });

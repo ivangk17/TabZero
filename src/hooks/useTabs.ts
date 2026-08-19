@@ -1,24 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  archiveTab as archiveTabStorage,
-
-  onStorageError,
-  type StorageError,
-  readAll,
-
-  saveTabNotes,
-  saveTagDefinitions,
-  saveSessions,
-  saveUrlTags,
-  saveWorkspaces,
-  updateSettings,
-} from '../lib/storage';
+import { onStorageError, type StorageError, readAll } from '../lib/storage';
 import { toggleTag } from '../services/tagManager';
 import { createSession, SESSION_LIMIT } from '../services/sessionManager';
 import { getWorkspaceTabs } from '../services/workspaceManager';
 import { getDomain, matchesAnyDomain } from '../lib/utils';
 import type {
   ArchivedTab,
+  BgMessage,
   ClosedTab,
   DuplicateGroup,
   FilterStatus,
@@ -174,15 +162,19 @@ export function useTabs(): UseTabsReturn {
 
   // ─── Core operations ────────────────────────────────────────────────────────
 
-  const archiveTab = useCallback(async (tab: TabRecord) => {
-    await archiveTabStorage(tab);
-    await chrome.tabs.remove(tab.id).catch(() => undefined);
+  // TODA mutación va por mensaje: el background es el único escritor de
+  // storage. Con el side panel, que es por ventana, la UI puede estar corriendo
+  // en varios contextos a la vez y ninguno vería la cola del otro.
+  // Ver lib/storageKeys.ts y DECISIONS.md.
+  const send = useCallback(async (message: BgMessage) => {
+    await chrome.runtime.sendMessage(message).catch(() => undefined);
     await reload();
   }, [reload]);
 
-  // archivedTabs y closedTabs son del background: el popup pide por mensaje en
-  // vez de escribir. Es lo que hace que la partición de lib/storageKeys.ts sea
-  // real y no una convención — write() tira si el popup las toca.
+  const archiveTab = useCallback(async (tab: TabRecord) => {
+    await chrome.runtime.sendMessage({ type: 'ARCHIVE_TAB', tabId: tab.id }).catch(() => undefined);
+    await reload();
+  }, [reload]);
   const deleteFromArchive = useCallback(async (id: string) => {
     await chrome.runtime.sendMessage({ type: 'DELETE_ARCHIVED', id }).catch(() => undefined);
     await reload();
@@ -204,9 +196,8 @@ export function useTabs(): UseTabsReturn {
   }, []);
 
   const saveSettings = useCallback(async (patch: Partial<Settings>) => {
-    await updateSettings(patch);
-    await reload();
-  }, [reload]);
+    await send({ type: 'SAVE_SETTINGS', patch });
+  }, [send]);
 
   const syncNow = useCallback(() => {
     chrome.runtime.sendMessage({ type: 'SYNC_NOW' }).catch(() => undefined);
@@ -221,7 +212,7 @@ export function useTabs(): UseTabsReturn {
   // ─── Feature 3: Workspaces ───────────────────────────────────────────────────
 
   const saveWorkspacesData = useCallback(async (ws: Workspace[]) => {
-    await saveWorkspaces(ws);
+    await send({ type: 'SAVE_WORKSPACES', workspaces: ws });
     await reload();
   }, [reload]);
 
@@ -235,10 +226,9 @@ export function useTabs(): UseTabsReturn {
     if (sessions.length >= SESSION_LIMIT) return 'Límite de 20 sesiones alcanzado.';
     const liveTabs = Object.values(allTabs);
     const session = createSession(name, liveTabs);
-    await saveSessions([session, ...sessions]);
-    await reload();
+    await send({ type: 'SAVE_SESSIONS', sessions: [session, ...sessions] });
     return null;
-  }, [sessions, allTabs, reload]);
+  }, [sessions, allTabs, send]);
 
   const restoreSession = useCallback(async (id: string) => {
     const session = sessions.find((s) => s.id === id);
@@ -249,22 +239,18 @@ export function useTabs(): UseTabsReturn {
   }, [sessions]);
 
   const deleteSession = useCallback(async (id: string) => {
-    await saveSessions(sessions.filter((s) => s.id !== id));
-    await reload();
-  }, [sessions, reload]);
+    await send({ type: 'SAVE_SESSIONS', sessions: sessions.filter((s) => s.id !== id) });
+  }, [sessions, send]);
 
   // ─── Feature 5: Tags ─────────────────────────────────────────────────────────
 
   const toggleUrlTag = useCallback(async (url: string, tagId: string) => {
-    const next = toggleTag(url, tagId, urlTags);
-    await saveUrlTags(next);
-    await reload();
-  }, [urlTags, reload]);
+    await send({ type: 'SAVE_URL_TAGS', urlTags: toggleTag(url, tagId, urlTags) });
+  }, [urlTags, send]);
 
   const saveTagDefs = useCallback(async (defs: TagDef[]) => {
-    await saveTagDefinitions(defs);
-    await reload();
-  }, [reload]);
+    await send({ type: 'SAVE_TAG_DEFS', tagDefinitions: defs });
+  }, [send]);
 
   // ─── Feature 6: Focus ────────────────────────────────────────────────────────
 
@@ -282,9 +268,8 @@ export function useTabs(): UseTabsReturn {
     const next = { ...tabNotes };
     if (note.trim()) next[url] = note.trim();
     else delete next[url];
-    await saveTabNotes(next);
-    await reload();
-  }, [tabNotes, reload]);
+    await send({ type: 'SAVE_TAB_NOTES', tabNotes: next });
+  }, [tabNotes, send]);
 
   // ─── Feature 9: Closed tabs history ─────────────────────────────────────────
 

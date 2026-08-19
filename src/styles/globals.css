@@ -43,11 +43,26 @@
 /* ─── Reset ─────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-/* ─── Root dimensions (Chrome extension popup) ───────────────────────────── */
+/* ─── Dimensiones ──────────────────────────────────────────────────────────
+   Fluido por defecto: el side panel lo dimensiona el usuario arrastrando el
+   borde, así que nada puede estar fijo en px. El popup, que sí tiene tamaño
+   propio, lo pide explícitamente con .popup.                                */
 html, body, #root {
+  width:  100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html:has(body.popup), body.popup, body.popup #root {
   width:  400px;
   height: 580px;
-  overflow: hidden;
+}
+
+/* El panel ocupa la ventana que le dio el usuario, sea cual sea. */
+body.panel, body.panel #root {
+  width:  100%;
+  height: 100vh;
+  min-width: 0;
 }
 
 body {

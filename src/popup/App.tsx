@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo, type CSSProperties } from 'react';
 import { useTabs } from '../hooks/useTabs';
+import { useNow } from '../hooks/useNow';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
@@ -243,10 +244,12 @@ function TagDropdown({ url, urlTags, tagDefinitions, onToggle, onClose }: {
 
 // ─── Tab card ─────────────────────────────────────────────────────────────────
 
-const TabCard = memo(function TabCard({ tab, onFocus, onArchive, onSummarize, hasSummaryEnabled,
+const TabCard = memo(function TabCard({ tab, now, onFocus, onArchive, onSummarize, hasSummaryEnabled,
   urlTags, tagDefinitions, onToggleTag, settings, secondsToday,
   note, onSaveNote, selected, onSelect, selectionMode }: {
-  tab: TabRecord; onFocus: () => void; onArchive: () => void;
+  // `now` es la única prop que existe para invalidar el memo: sin ella la
+  // tarjeta nunca se vuelve a renderizar y su "5m ago" queda congelado.
+  tab: TabRecord; now: number; onFocus: () => void; onArchive: () => void;
   onSummarize: () => void; hasSummaryEnabled: boolean;
   urlTags: Record<string, string[]>; tagDefinitions: TagDef[];
   onToggleTag: (tagId: string) => void; settings: Settings | null;
@@ -380,7 +383,7 @@ const TabCard = memo(function TabCard({ tab, onFocus, onArchive, onSummarize, ha
       }}>
         <span style={{
           fontSize: 8, ...mono, color: statusColor(tab.status), letterSpacing: '0.05em',
-        }}>{formatLastAccessed(tab.lastAccessed)}</span>
+        }}>{formatLastAccessed(tab.lastAccessed, now)}</span>
 
         {hovered && (
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -1460,8 +1463,8 @@ function EmptyState({ query }: { query: string }) {
 
 // ─── Compact tab card ─────────────────────────────────────────────────────────
 
-function CompactTabCard({ tab, selected, onSelect, onFocus, onArchive, selectionMode }: {
-  tab: TabRecord; selected: boolean; selectionMode: boolean;
+function CompactTabCard({ tab, now, selected, onSelect, onFocus, onArchive, selectionMode }: {
+  tab: TabRecord; now: number; selected: boolean; selectionMode: boolean;
   onSelect: () => void; onFocus: () => void; onArchive: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -1487,7 +1490,7 @@ function CompactTabCard({ tab, selected, onSelect, onFocus, onArchive, selection
         flex: 1, fontSize: 10, color: 'var(--text-primary)', cursor: 'pointer',
       }}>{tab.title || 'Untitled'}</span>
       <span style={{ fontSize: 8, ...mono, color: statusColor(tab.status), flexShrink: 0 }}>
-        {formatLastAccessed(tab.lastAccessed)}
+        {formatLastAccessed(tab.lastAccessed, now)}
       </span>
       {hovered && !selectionMode && (
         <button onClick={(e) => { e.stopPropagation(); onArchive(); }}
@@ -1607,6 +1610,10 @@ export default function App() {
   const displayedTabs = filteredTabs;
   const displayedArchived = filteredArchived;
 
+  // Un tick por minuto para todo lo que se deriva de la hora en render: los
+  // tiempos relativos, el corte de día de las stats. El panel vive horas y sin
+  // esto se queda con el reloj del momento en que se abrió.
+  const now = useNow(60_000);
   const focusScore = settings ? calcFocusScore(allLiveTabs, settings) : 100;
   const focusMinsLeft = focusState ? focusMinutesRemaining(focusState) : 0;
 
@@ -1894,7 +1901,7 @@ export default function App() {
             <>
               {displayedTabs.map((tab) => compactMode ? (
                 <CompactTabCard
-                  key={tab.id} tab={tab}
+                  key={tab.id} tab={tab} now={now}
                   selected={selectedIds.has(tab.id)}
                   onSelect={() => toggleSelect(tab.id)}
                   selectionMode={selectionMode}
@@ -1903,7 +1910,7 @@ export default function App() {
                 />
               ) : (
                 <TabCard
-                  key={tab.id} tab={tab}
+                  key={tab.id} tab={tab} now={now}
                   onFocus={() => focusTab(tab.id, tab.windowId)}
                   onArchive={() => archiveTab(tab)}
                   onSummarize={() => requestSummary(tab.id)}

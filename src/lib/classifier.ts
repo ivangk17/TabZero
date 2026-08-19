@@ -23,9 +23,15 @@ export function statusColor(status: TabStatus | 'archived'): string {
   return map[status] ?? '#666';
 }
 
-/** Human-readable relative time. */
-export function formatLastAccessed(ts: number): string {
-  const diffMs = Date.now() - ts;
+/**
+ * Tiempo relativo legible.
+ *
+ * `now` entra por parámetro en vez de leer el reloj adentro para que el
+ * resultado dependa de algo que React pueda observar. Con `Date.now()` interno,
+ * el texto sólo cambia cuando algo MÁS provoca un render.
+ */
+export function formatLastAccessed(ts: number, now: number = Date.now()): string {
+  const diffMs = now - ts;
   const m = Math.floor(diffMs / 60_000);
   const h = Math.floor(m / 60);
   const d = Math.floor(h / 24);

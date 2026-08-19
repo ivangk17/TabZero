@@ -29,6 +29,7 @@ import {
 } from '../lib/storage';
 import { getDomain, isSiteBlocked, isTrackableUrl } from '../lib/utils';
 import { hasFocusPermission, hasSummaryPermission } from '../lib/permissions';
+import { sameTabMap } from './tabDiff';
 import { hideOverlay, showOverlay } from '../lib/focusOverlay';
 import { generateTabSummary, getActiveApiKey } from '../lib/ai';
 import { detectDuplicates } from '../services/duplicateDetector';
@@ -163,6 +164,11 @@ function setupContextMenus() {
       title: 'Abrir TabZero',
       contexts: ['page'],
     });
+    chrome.contextMenus.create({
+      id: 'tz-panel',
+      title: 'Abrir panel TabZero',
+      contexts: ['page'],
+    });
   });
 }
 
@@ -177,6 +183,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
   if (info.menuItemId === 'tz-open') {
     chrome.action.openPopup().catch(() => undefined);
+  }
+  // sidePanel.open() exige gesto del usuario: el click del menú lo es.
+  if (info.menuItemId === 'tz-panel' && tab?.windowId !== undefined) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
   }
 });
 
@@ -344,7 +354,17 @@ async function syncAllTabs(): Promise<void> {
     };
   }
 
-  await write({ tabs: freshTabs, lastSync: now });
+  // `lastSync` va siempre —es el latido— pero `tabs` sólo si algo cambió de
+  // verdad. Reescribirlo idéntico cada minuto despierta un onChanged y un
+  // re-render en cada UI abierta por nada.
+  //
+  // Esto es lo que rompe el acoplamiento accidental que mantenía vivos los
+  // relojes de la UI. Lo reemplaza useNow(); ver hooks/useNow.ts.
+  await write(
+    sameTabMap(storage.tabs, freshTabs)
+      ? { lastSync: now }
+      : { tabs: freshTabs, lastSync: now },
+  );
 
   // Auto-archivado: UNA operación para todas, no una por tab. Antes esto llamaba
   // archiveTab dentro del bucle y cada vuelta releía y reescribía todo el mapa.

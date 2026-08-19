@@ -93,7 +93,7 @@ export function impl3_useTabsInline(url: string, domains: string[]): boolean {
   return domains.some((d) => domain === d || (d.includes('.') && domain.endsWith(`.${d}`)));
 }
 
-// ─── Impl 4 — popup/App.tsx:519 · FocusModal.selectWorkspace ───────────────
+// ─── Impl 4 — sidepanel/App.tsx:519 · FocusModal.selectWorkspace ───────────────
 // Copia literal de la impl 2 (solo cambian los nombres de las variables).
 
 export function impl4_focusModalSelectWorkspace(url: string, domains: string[]): boolean {
@@ -101,7 +101,7 @@ export function impl4_focusModalSelectWorkspace(url: string, domains: string[]):
   return domains.some((dom) => d === dom || d.endsWith(`.${dom}`));
 }
 
-// ─── Impl 5 — popup/App.tsx:620,682,700 · WorkspacesView ───────────────────
+// ─── Impl 5 — sidepanel/App.tsx:620,682,700 · WorkspacesView ───────────────────
 // getCount / preview / unassignedDomains usan las tres el mismo predicado,
 // también copia literal de la impl 2.
 

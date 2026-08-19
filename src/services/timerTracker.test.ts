@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createTracker, creditableSeconds,
-  creditableSlices, GRACE_MS, isGapped } from './timerTracker';
+  creditableSlices,
+  totalSecondsToday, GRACE_MS, isGapped } from './timerTracker';
 import type { ActiveSession } from '../types';
 
 const MIN = 60_000;
@@ -297,5 +298,38 @@ describe('createTracker', () => {
     expect(h.credited).toHaveLength(0);
     expect(h.state.activeSession).toEqual({ ...GITHUB, startedAt: T0 });
     expect(h.state.lastSeenAt).toBe(T0);
+  });
+});
+
+describe('totalSecondsToday', () => {
+  const hoy = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const today = `${hoy.getFullYear()}-${pad(hoy.getMonth() + 1)}-${pad(hoy.getDate())}`;
+
+  it('suma TODOS los dominios de hoy, no sólo los del top 5', () => {
+    // El bug que arregla: el encabezado de StatsView sumaba el top 5 y el badge
+    // sumaba todo, así que con seis dominios mostraban números distintos.
+    const entries = Array.from({ length: 8 }, (_, i) => ({
+      domain: `d${i}.test`, seconds: 100, date: today,
+    }));
+    expect(totalSecondsToday(entries)).toBe(800);
+  });
+
+  it('ignora los días que no son hoy', () => {
+    expect(totalSecondsToday([
+      { domain: 'a.test', seconds: 60, date: today },
+      { domain: 'b.test', seconds: 999, date: '2020-01-01' },
+    ])).toBe(60);
+  });
+
+  it('agrupa las entradas repetidas del mismo dominio', () => {
+    expect(totalSecondsToday([
+      { domain: 'a.test', seconds: 30, date: today },
+      { domain: 'a.test', seconds: 45, date: today },
+    ])).toBe(75);
+  });
+
+  it('sin datos da 0', () => {
+    expect(totalSecondsToday([])).toBe(0);
   });
 });

@@ -9,8 +9,6 @@ import type { FocusState } from '../types';
  * helpers. Everything they need arrives through `args`.
  */
 
-export const OVERLAY_ID = 'tz-focus-overlay';
-
 /**
  * Runs in the page, in EVERY frame. Keep self-contained — see the note above.
  *

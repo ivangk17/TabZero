@@ -37,10 +37,6 @@ export function formatLastAccessed(ts: number): string {
   return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-/** Label for the status, formatted for display. */
-export function statusLabel(status: TabStatus): string {
-  return status.toUpperCase();
-}
 
 // ─── Clasificación productivo / distracción ──────────────────────────────────
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusState, Settings } from '../types';
-import { dayOf, isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain, nextMidnight, todayString } from './utils';
+import { dayOf, isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain, nextMidnight, parseDay, todayString } from './utils';
 
 const focus = (allowedUrls: string[] = []): FocusState => ({
   active: true,
@@ -173,5 +173,28 @@ describe('nextMidnight', () => {
     // Si devolviera el mismo instante, el loop de creditableSlices no avanzaría.
     const medianoche = new Date(2026, 7, 19).getTime();
     expect(nextMidnight(medianoche)).toBe(new Date(2026, 7, 20).getTime());
+  });
+});
+
+describe('parseDay', () => {
+  it('lee la fecha en local, no en UTC', () => {
+    // new Date('2026-08-19') da medianoche UTC: en UTC-3 son las 21:00 del 18 y
+    // la etiqueta del gráfico salía con el día anterior.
+    const d = parseDay('2026-08-19');
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(7);
+    expect(d.getDate()).toBe(19);
+    expect(d.getHours()).toBe(0);
+  });
+
+  it('es la inversa de dayOf', () => {
+    for (const date of ['2026-01-01', '2026-08-19', '2026-12-31']) {
+      expect(dayOf(parseDay(date).getTime())).toBe(date);
+    }
+  });
+
+  it('el día de la semana coincide con el que da la fecha local', () => {
+    const esperado = new Date(2026, 7, 19).getDay();
+    expect(parseDay('2026-08-19').getDay()).toBe(esperado);
   });
 });

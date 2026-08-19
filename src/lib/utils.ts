@@ -33,6 +33,19 @@ export function nextMidnight(at: number): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
 }
 
+/**
+ * Lee un "YYYY-MM-DD" como fecha LOCAL.
+ *
+ * `new Date('2026-08-19')` NO sirve: el formato ISO corto se parsea como
+ * medianoche UTC, así que en UTC-3 devuelve las 21:00 del 18 y cualquier
+ * etiqueta de día sale corrida un día para atrás. Hay que pasar los
+ * componentes por separado.
+ */
+export function parseDay(date: string): Date {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1);
+}
+
 /** Today's date as "YYYY-MM-DD", hora local. */
 export function todayString(): string {
   return dayOf(Date.now());

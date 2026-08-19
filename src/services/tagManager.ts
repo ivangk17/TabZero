@@ -1,9 +1,5 @@
 import type { TagDef } from '../types';
 
-export function getTagsForUrl(url: string, urlTags: Record<string, string[]>): string[] {
-  return urlTags[url] ?? [];
-}
-
 export function toggleTag(
   url: string,
   tagId: string,

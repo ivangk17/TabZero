@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 npm run build        # tsc + vite build → dist/ (load in Chrome)
 npm run test         # vitest run
+npm run deadcode     # knip: exports sin usar, dependencias sin usar
 npm run typecheck    # type-check without emitting
 npm run dev          # vite dev server (popup UI only, no Chrome APIs)
 ```
@@ -93,7 +94,9 @@ comparison that then never matches, and nothing throws. A test asserts
 suite instead of silently skipping the migration.
 
 Days are `dayOf()` in `src/lib/utils.ts` — **local time, never `toISOString()`**,
-which is UTC and shifts the day boundary by the user's offset.
+which is UTC and shifts the day boundary by the user's offset. Going the other
+way, parse with `parseDay()`, never `new Date('2026-08-19')`: the short ISO form
+parses as UTC midnight and lands on the previous day for anyone west of it.
 
 ### Adding a new background operation
 1. Add a new variant to the `BgMessage` union in `src/types/index.ts`

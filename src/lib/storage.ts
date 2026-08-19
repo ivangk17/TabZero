@@ -10,7 +10,8 @@ import {
 // Reexportadas: son la API de escritura de la app, y el enforcement de
 // partición vive adentro de write(). Nadie debería tocar chrome.storage.local
 // directo — si aparece un chrome.storage.local.set fuera de storageCore, es un bug.
-export { write, onStorageError, StorageError, PartitionError } from './storageCore';
+export { write, onStorageError } from './storageCore';
+export type { StorageError } from './storageCore';
 export type { StorageUsage } from './storageCore';
 import type { StorageKey } from './storageKeys';
 import type {
@@ -55,14 +56,14 @@ export const DEFAULT_SETTINGS: Settings = {
   archiveLimit: 500,
 };
 
-export const PRESET_TAG_DEFS: TagDef[] = [
+const PRESET_TAG_DEFS: TagDef[] = [
   { id: 'read-later',  name: 'leer después',   color: '#4A9EFF' },
   { id: 'urgent',      name: 'urgente',         color: '#FF4A4A' },
   { id: 'share',       name: 'para compartir',  color: '#4AFF7A' },
   { id: 'reference',   name: 'referencia',      color: '#A855F7' },
 ];
 
-export const DEFAULT_WORKSPACES: Workspace[] = [
+const DEFAULT_WORKSPACES: Workspace[] = [
   {
     id: 'work',
     name: 'Trabajo',
@@ -95,7 +96,7 @@ export const DEFAULT_WORKSPACES: Workspace[] = [
   },
 ];
 
-export const ALL_KEYS = [
+const ALL_KEYS = [
   'tabs', 'archivedTabs', 'settings', 'lastSync',
   'duplicates', 'sessions', 'urlTags', 'tagDefinitions',
   'workspaces', 'focusState', 'timeTracking',
@@ -134,7 +135,7 @@ registerHydrators({
 // idempotentes igual, porque el popup y el worker migran sin coordinarse.
 let migrationCheck: Promise<void> | null = null;
 
-export function ensureMigrated(): Promise<void> {
+function ensureMigrated(): Promise<void> {
   return (migrationCheck ??= (async () => {
     // Sólo las keys que las migraciones declaran, más la versión. Antes esto
     // leía el storage entero, que era el patrón que esta capa vino a sacar.
@@ -222,7 +223,7 @@ export function setTabSummaryError(tabId: number, error: SummaryFailure): Promis
 
 // ─── Archivo ─────────────────────────────────────────────────────────────────
 
-export const ARCHIVE_LIMIT_DEFAULT = 500;
+const ARCHIVE_LIMIT_DEFAULT = 500;
 
 /** Fracción del tope a partir de la cual conviene avisar, antes de perder nada. */
 export const ARCHIVE_WARN_RATIO = 0.9;
@@ -335,8 +336,6 @@ export const saveDuplicates = (duplicates: DuplicateGroup[]) => write({ duplicat
 export const saveSessions = (sessions: SavedSession[]) => write({ sessions });
 export const saveWorkspaces = (workspaces: Workspace[]) => write({ workspaces });
 export const saveFocusState = (focusState: FocusState | null) => write({ focusState });
-export const saveTimeTracking = (timeTracking: TimeEntry[]) => write({ timeTracking });
-
 /** RMW sobre timeTracking: purgar y acumular sin leer nada más. */
 export function updateTimeTracking(mutate: (current: TimeEntry[]) => TimeEntry[]): Promise<void> {
   return update(['timeTracking'], ({ timeTracking }) => ({ timeTracking: mutate(timeTracking) }));
@@ -348,7 +347,7 @@ export const saveClosedTabs = (closedTabs: ClosedTab[]) => write({ closedTabs })
 
 // ─── Historial de cerradas ───────────────────────────────────────────────────
 
-export const CLOSED_TABS_LIMIT = 30;
+const CLOSED_TABS_LIMIT = 30;
 
 export function pushClosedTab(tab: { title: string; url: string; favIconUrl?: string }): Promise<void> {
   return update(['closedTabs'], ({ closedTabs }) => {
@@ -388,7 +387,6 @@ export const MUTATOR_KEYS = {
   saveClosedTabs:         ['closedTabs'],
   saveDuplicates:         ['duplicates'],
   saveFocusState:         ['focusState'],
-  saveTimeTracking:       ['timeTracking'],
   updateTimeTracking:     ['timeTracking'],
   saveActiveSession:      ['activeSession'],
   saveLastSeenAt:         ['lastSeenAt'],
@@ -403,9 +401,8 @@ export const MUTATOR_KEYS = {
 
 /** Exports de este módulo que no escriben nada. */
 export const NON_MUTATORS = [
-  'DEFAULT_SETTINGS', 'PRESET_TAG_DEFS', 'DEFAULT_WORKSPACES', 'ALL_KEYS',
-  'ARCHIVE_LIMIT_DEFAULT', 'ARCHIVE_WARN_RATIO', 'CLOSED_TABS_LIMIT',
-  'ensureMigrated', 'readKeys', 'readKey', 'readAll', 'getStorageUsage',
-  'pruneArchive', 'StorageError', 'PartitionError', 'onStorageError',
+  'DEFAULT_SETTINGS', 'ARCHIVE_WARN_RATIO',
+  'readKeys', 'readKey', 'readAll', 'getStorageUsage',
+  'pruneArchive', 'onStorageError',
 ] as const;
 

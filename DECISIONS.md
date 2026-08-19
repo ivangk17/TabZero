@@ -370,6 +370,56 @@ lleva gracia y timestamps, así que escribirla hoy sería escribir la equivocada
 
 ---
 
+## Fase 7 — La vista de stats
+
+### El total de hoy vive en una sola función
+
+El badge STATS sumaba `getTodayStats` entero; el encabezado de `StatsView`
+sumaba `top.reduce(...)` sobre el top 5. El mismo rótulo, dos números, y se
+separaban más cuanto más navegabas.
+
+No se arregló copiando la suma buena al otro lado: eso deja dos copias que
+pueden volver a divergir. `totalSecondsToday()` es la única, y los dos la llaman.
+Es la misma lógica que la Fase 2 aplicó al matching de dominio, en chico.
+
+### Etiquetas de día con `parseDay`, nunca con `new Date(fecha)`
+
+`new Date('2026-08-19')` parsea el ISO corto como **medianoche UTC**. En UTC-3
+eso son las 21:00 del 18, así que cada barra del gráfico salía etiquetada con el
+día anterior — incluida la de hoy, que quedaba resaltada por `isToday` (que sí
+compara strings, correcto) y rotulada con el nombre de ayer. Una contradicción
+adentro del mismo gráfico.
+
+`parseDay()` vive al lado de `dayOf()` en `lib/utils.ts`: entrar y salir del
+formato de día son la misma responsabilidad y tienen que compartir el reloj.
+
+### `Foco %` dice qué mide, y no cambia de base
+
+`calcFocusScore` cuenta qué fracción de las tabs **abiertas** son distracción.
+No mide tiempo. Con el gráfico de tiempo a diez píxeles, la barra puede decir
+*Foco 90%* mientras el gráfico muestra tres horas de YouTube — porque hay una
+tab de YouTube y nueve de trabajo sin tocar.
+
+Se descartó cambiarlo a base tiempo: es una decisión de producto, no una
+corrección, y hacerla ahora sería elegir a ojo. Lo que sí se hizo es
+**nombrarlo**: la etiqueta dice `(tabs)`. Dos métricas distintas juntas no se
+arreglan dejándolas iguales, se arreglan diciendo cuál es cuál.
+
+Queda como hueco conocido, con la pregunta abierta y cómo contestarla.
+
+### `knip` en vez de barrer código muerto por goteo
+
+El stub `getWeeklyStats` —que devolvía todo en `neutral`— seguía exportado sin
+que lo llamara nadie, esperando que alguien lo usara por su nombre obvio.
+Buscarlo a mano encontró ése; `knip` encontró **24 exports sin usar**, entre
+ellos otro stub y varios wrappers de una línea.
+
+Nueve se borraron (cero referencias en el repo) y el resto pasó a interno. La
+herramienta queda en `npm run deadcode` para que el próximo barrido no dependa
+de que alguien sospeche del archivo correcto.
+
+---
+
 ## Huecos conocidos
 
 Cosas ciertas, decididas, no olvidadas.
@@ -378,6 +428,7 @@ Cosas ciertas, decididas, no olvidadas.
 |---|---|---|
 | Un embed de otro origen no recibe el pausado | `lib/focusOverlay.ts` `showOverlay` | `allFrames` sólo alcanza frames de orígenes concedidos. Cerrarlo pide `<all_urls>`, que es justo lo que dejamos de exigir. |
 | Un crash dentro de un lote repite hasta 4 tabs | `services/focusMode.ts` | `RESTORE_BATCH = 1` lo cierra, a costa de un write por tab. |
+| `Foco %` mide tabs, no tiempo | `services/distractionScore.ts` | La etiqueta lo aclara. Cambiar de base es decisión de producto: ¿el usuario quiere saber qué fracción de sus **tabs** son distracción, o qué fracción de su **tiempo**? Con semanas de datos limpios se contesta con evidencia — comparar la serie de `calcFocusScore` contra la de `getWeeklyStatsWithClassification` y ver cuál describe mejor un día que el usuario reconozca como malo. |
 | El GC de `urlTags`/`tabNotes` no existe | `lib/storage.ts` | Deliberado. Se enciende si el desglose de `getStorageUsage()` los muestra pesando. |
 | Dos contextos pueden migrar el esquema a la vez | `lib/storage.ts` | Las migraciones son idempotentes justamente por eso. Sin lock, a propósito. |
 | La UI deja configurar un dominio en las dos listas | `popup/App.tsx` | Hay una regla única que la resuelve, pero lo correcto es que no se pueda crear. |

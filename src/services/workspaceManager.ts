@@ -16,18 +16,6 @@ export function getWorkspaceTabs(
   return tabs.filter((t) => matchesAnyDomain(getDomain(t.url), ws.domains));
 }
 
-export function suggestWorkspaces(
-  tabs: TabRecord[],
-  workspaces: Workspace[]
-): Array<{ workspace: Workspace; tabIds: number[] }> {
-  return workspaces
-    .map((ws) => ({
-      workspace: ws,
-      tabIds: getWorkspaceTabs(tabs, ws.id, workspaces).map((t) => t.id),
-    }))
-    .filter((s) => s.tabIds.length > 0);
-}
-
 export function createWorkspace(name: string, color: string, domains: string[]): Workspace {
   return {
     id: crypto.randomUUID(),

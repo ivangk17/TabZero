@@ -3,6 +3,7 @@ import {
   archiveTab as archiveTabStorage,
 
   onStorageError,
+  type StorageError,
   readAll,
 
   saveTabNotes,
@@ -123,7 +124,7 @@ export function useTabs(): UseTabsReturn {
   const [closedTabs, setClosedTabs]     = useState<ClosedTab[]>([]);
 
   useEffect(() => {
-    onStorageError((error) => {
+    onStorageError((error: StorageError) => {
       setStorageError(
         error.quotaExceeded
           ? 'Se llenó el espacio de la extensión. Lo último no se guardó. Bajá el tope del archivo en Configuración o limpiá el historial.'

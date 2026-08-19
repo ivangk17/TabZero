@@ -3,9 +3,10 @@ import { useTabs } from '../hooks/useTabs';
 import { useContextSearch } from '../hooks/useContextSearch';
 import { getActiveApiKey, getApiKeyFor } from '../lib/ai';
 import { formatLastAccessed, statusColor } from '../lib/classifier';
-import { getDomain, formatDuration, matchesAnyDomain, todayString } from '../lib/utils';
+import { getDomain, formatDuration, matchesAnyDomain, parseDay, todayString } from '../lib/utils';
 import { getStorageUsage, type StorageUsage } from '../lib/storage';
 import { classifySite, siteTypeColor, calcFocusScore } from '../services/distractionScore';
+import { classifyDomain } from '../lib/classifier';
 import { findTagDef, TAG_COLORS, createTagDef } from '../services/tagManager';
 import { exportSessionAsJson, formatSessionDate } from '../services/sessionManager';
 import { createWorkspace, WORKSPACE_COLORS } from '../services/workspaceManager';
@@ -14,6 +15,7 @@ import { requestFocusPermission, requestSummaryPermission } from '../lib/permiss
 import {
   getTodayStats,
   getTopSites,
+  totalSecondsToday,
   getWeeklyStatsWithClassification,
   getDomainSecondsToday,
 } from '../services/timerTracker';
@@ -984,8 +986,11 @@ function StatsView({ timeTracking, settings }: {
   const top = getTopSites(timeTracking, 5);
   const maxSec = top[0]?.seconds ?? 1;
   const weekly = settings ? getWeeklyStatsWithClassification(timeTracking, settings) : [];
-  const totalToday = top.reduce((s, t) => s + t.seconds, 0);
-  const maxDayTotal = Math.max(...weekly.map((d) => d.productive + d.distraction + d.neutral), 1);
+  // Todos los dominios, no el top 5: es el mismo número que muestra el badge.
+  const totalToday = totalSecondsToday(timeTracking);
+  const dayTotals = weekly.map((d) => d.productive + d.distraction + d.neutral);
+  const maxDayTotal = Math.max(...dayTotals, 1);
+  const totalWeek = dayTotals.reduce((a, b) => a + b, 0);
 
   return (
     <div style={{ padding: '10px 14px', flex: 1, overflowY: 'auto' }}>
@@ -1001,7 +1006,9 @@ function StatsView({ timeTracking, settings }: {
 
       {top.map(({ domain, seconds }) => {
         const pct = Math.round((seconds / maxSec) * 100);
-        const siteType = settings ? classifySite(`https://${domain}`, settings) : 'neutral';
+        // classifyDomain directo: `domain` ya es un host, reconstruir una URL
+        // para volver a extraerlo era el rodeo que la Fase 2 vino a sacar.
+        const siteType = settings ? classifyDomain(domain, settings) : 'neutral';
         const barColor = siteType === 'productive' ? '#4AFF7A' : siteType === 'distraction' ? '#FF4A4A' : 'var(--accent)';
         return (
           <div key={domain} style={{ marginBottom: 8 }}>
@@ -1020,14 +1027,25 @@ function StatsView({ timeTracking, settings }: {
       })}
 
       {/* Weekly chart */}
-      <div style={{ fontSize: 9, ...mono, color: 'var(--text-muted)', letterSpacing: '0.1em', margin: '14px 0 8px' }}>
-        ÚLTIMOS 7 DÍAS
+      <div style={{
+        display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
+        margin: '14px 0 8px',
+      }}>
+        <span style={{ fontSize: 9, ...mono, color: 'var(--text-muted)', letterSpacing: '0.1em' }}>
+          ÚLTIMOS 7 DÍAS
+        </span>
+        <span style={{ fontSize: 9, ...mono, color: 'var(--text-secondary)' }}>
+          {formatDuration(totalWeek)}
+        </span>
       </div>
       <div style={{ display: 'flex', gap: 4, alignItems: 'flex-end', height: 60 }}>
         {weekly.map((day) => {
           const total = day.productive + day.distraction + day.neutral;
           const pct = total / maxDayTotal;
-          const label = new Date(day.date).toLocaleDateString('es', { weekday: 'short' }).slice(0, 2).toUpperCase();
+          // parseDay y no new Date(day.date): el ISO corto se parsea como UTC y
+          // en UTC-3 etiquetaba cada barra con el día anterior — incluida la de
+          // hoy, que quedaba resaltada y con el nombre de ayer.
+          const label = parseDay(day.date).toLocaleDateString('es', { weekday: 'short' }).slice(0, 2).toUpperCase();
           const isToday = day.date === todayString();
           return (
             <div key={day.date} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
@@ -1940,7 +1958,7 @@ export default function App() {
             }} />
           </div>
           <span style={{ fontSize: 8, ...mono, color: 'var(--text-muted)' }}>
-            Foco {focusScore}%
+            Foco {focusScore}% <span style={{ opacity: 0.6 }}>(tabs)</span>
           </span>
         </div>
 

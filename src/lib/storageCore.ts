@@ -27,7 +27,7 @@ export class StorageError extends Error {
 }
 
 /** Se lanza cuando un contexto escribe una key que no le pertenece. */
-export class PartitionError extends Error {
+class PartitionError extends Error {
   constructor(keys: string[], context: string) {
     super(
       `[TabZero] ${context} intentó escribir ${keys.join(', ')}, que no le pertenece. ` +
@@ -115,11 +115,6 @@ export async function read<K extends StorageKey>(
   const out = {} as Pick<StorageData, K>;
   for (const key of keys) out[key] = hydrate(key, raw[key]);
   return out;
-}
-
-/** Una sola key, sin destructuring en el call site. */
-export async function readOne<K extends StorageKey>(key: K): Promise<StorageData[K]> {
-  return (await read([key]))[key];
 }
 
 // ─── Escritura ───────────────────────────────────────────────────────────────

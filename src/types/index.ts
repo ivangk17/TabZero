@@ -105,7 +105,7 @@ export interface DuplicateGroup {
 
 // ─── Sessions (Feature 4) ────────────────────────────────────────────────────
 
-export interface SessionTab {
+interface SessionTab {
   url: string;
   title: string;
   favIconUrl?: string;
@@ -206,6 +206,3 @@ export type BgMessage =
   | { type: 'RENAME_ARCHIVED'; id: string; title: string }
   | { type: 'CLEAR_CLOSED' };
 
-export type BgResponse =
-  | { success: true }
-  | { success: false; error: string };

@@ -1,4 +1,4 @@
-import type { SavedSession, SessionTab, TabRecord } from '../types';
+import type { SavedSession, TabRecord } from '../types';
 
 export const SESSION_LIMIT = 20;
 
@@ -36,6 +36,3 @@ export function formatSessionDate(ts: number): string {
   });
 }
 
-export function sessionPreviewTabs(session: SavedSession, max = 3): SessionTab[] {
-  return session.tabs.slice(0, max);
-}

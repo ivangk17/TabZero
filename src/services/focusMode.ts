@@ -7,7 +7,7 @@ export function focusMinutesRemaining(focusState: FocusState): number {
   return Math.max(0, focusState.durationMinutes - elapsed);
 }
 
-export function focusElapsedMinutes(focusState: FocusState): number {
+function focusElapsedMinutes(focusState: FocusState): number {
   return Math.floor((Date.now() - focusState.startedAt) / 60_000);
 }
 

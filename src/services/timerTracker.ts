@@ -1,8 +1,6 @@
 import type { ActiveSession, Settings, TimeEntry } from '../types';
-import { dayOf, getDomain, nextMidnight, todayString, formatDuration } from '../lib/utils';
+import { dayOf, nextMidnight, todayString } from '../lib/utils';
 import { classifyDomain } from '../lib/classifier';
-
-export { formatDuration };
 
 /**
  * How stale the liveness watermark may get before we stop believing the browser
@@ -199,30 +197,26 @@ export function getTodayStats(entries: TimeEntry[]): Map<string, number> {
   return map;
 }
 
+/**
+ * Todo el tiempo acreditado hoy, sobre TODOS los dominios.
+ *
+ * Vive acá y no en cada llamador porque el badge STATS y el encabezado de la
+ * vista mostraban el mismo rótulo con dos números: el badge sumaba todo y el
+ * encabezado sumaba sólo el top 5. Con más de cinco dominios en el día se
+ * contradecían solos.
+ */
+export function totalSecondsToday(entries: TimeEntry[]): number {
+  let total = 0;
+  for (const seconds of getTodayStats(entries).values()) total += seconds;
+  return total;
+}
+
 export function getTopSites(entries: TimeEntry[], limit = 5): Array<{ domain: string; seconds: number }> {
   const stats = getTodayStats(entries);
   return [...stats.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
     .map(([domain, seconds]) => ({ domain, seconds }));
-}
-
-export function getWeeklyStats(entries: TimeEntry[]): Array<{ date: string; productive: number; distraction: number; neutral: number }> {
-  const days: string[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    days.push(dayOf(d.getTime()));
-  }
-  return days.map((date) => {
-    const dayEntries = entries.filter((e) => e.date === date);
-    return {
-      date,
-      productive: 0,
-      distraction: 0,
-      neutral: dayEntries.reduce((s, e) => s + e.seconds, 0),
-    };
-  });
 }
 
 export function getWeeklyStatsWithClassification(
@@ -257,6 +251,3 @@ export function getDomainSecondsToday(domain: string, entries: TimeEntry[]): num
     .reduce((s, e) => s + e.seconds, 0);
 }
 
-export function getDomainFromUrl(url: string): string {
-  return getDomain(url);
-}

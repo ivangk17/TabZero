@@ -6,7 +6,7 @@ import { classifySite, type SiteType } from '../lib/classifier';
 export { classifySite };
 export type { SiteType };
 
-export function calcDistractionScore(tabs: TabRecord[], settings: Settings): number {
+function calcDistractionScore(tabs: TabRecord[], settings: Settings): number {
   if (tabs.length === 0) return 0;
   const distracting = tabs.filter((t) => classifySite(t.url, settings) === 'distraction').length;
   return Math.round((distracting / tabs.length) * 100);

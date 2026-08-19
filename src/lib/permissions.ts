@@ -10,14 +10,14 @@ import type { Settings } from '../types';
  */
 
 /** Match patterns for a distraction site and its subdomains (`*.d` covers `d` too). */
-export function distractionOrigins(settings: Settings): string[] {
+function distractionOrigins(settings: Settings): string[] {
   return settings.distractionSites
     .map((site) => site.trim().toLowerCase().replace(/^www\./, ''))
     .filter((domain) => domain !== '')
     .map((domain) => `*://*.${domain}/*`);
 }
 
-export const SUMMARY_ORIGINS = ['<all_urls>'];
+const SUMMARY_ORIGINS = ['<all_urls>'];
 
 export function hasSummaryPermission(): Promise<boolean> {
   return chrome.permissions.contains({ origins: SUMMARY_ORIGINS }).catch(() => false);

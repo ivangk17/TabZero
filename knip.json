@@ -8,8 +8,7 @@
   ],
   "project": [
     "src/**/*.{ts,tsx}",
-    "!src/**/*.test.{ts,tsx}",
-    "!src/__characterization__/**"
+    "!src/**/*.test.{ts,tsx}"
   ],
   "vitest": false,
   "ignoreExportsUsedInFile": true

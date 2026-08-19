@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FocusState, Settings } from '../types';
-import { dayOf, isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain, nextMidnight, parseDay, todayString } from './utils';
+import { dayOf, getDomain, isSiteBlocked, isTrackableUrl, matchesAnyDomain, matchesDomain, nextMidnight, parseDay, todayString } from './utils';
 
 const focus = (allowedUrls: string[] = []): FocusState => ({
   active: true,
@@ -196,5 +196,48 @@ describe('parseDay', () => {
   it('el día de la semana coincide con el que da la fecha local', () => {
     const esperado = new Date(2026, 7, 19).getDay();
     expect(parseDay('2026-08-19').getDay()).toBe(esperado);
+  });
+});
+
+// ─── getDomain ────────────────────────────────────────────────────────────────
+// Migrado de __characterization__: son las observaciones sobre new URL() que
+// justifican por qué matchesDomain e isTrackableUrl están escritos como están.
+
+describe('getDomain', () => {
+  it('devuelve el hostname y saca el www', () => {
+    expect(getDomain('https://www.github.com/a/b')).toBe('github.com');
+    expect(getDomain('https://docs.github.com/en')).toBe('docs.github.com');
+  });
+
+  it('ignora path, query y hash', () => {
+    expect(getDomain('https://github.com/a/b?tab=readme&x=1#L42')).toBe('github.com');
+  });
+
+  it('el puerto NO forma parte del hostname', () => {
+    // Por eso un patrón "localhost:3000" en una lista no matchea nunca: el host
+    // que se compara es "localhost" pelado.
+    expect(getDomain('http://localhost:3000/app')).toBe('localhost');
+  });
+
+  it('una URL inválida devuelve "" en vez de lanzar', () => {
+    // El try/catch no es cosmético: sin él, una URL rara en la lista de tabs
+    // rompía el render del panel entero.
+    expect(() => getDomain('no-es-una-url')).not.toThrow();
+    expect(getDomain('no-es-una-url')).toBe('');
+    expect(getDomain('')).toBe('');
+  });
+
+  it('about: y file: dan hostname vacío', () => {
+    expect(getDomain('about:blank')).toBe('');
+    expect(getDomain('file:///D:/algo.html')).toBe('');
+  });
+
+  it('chrome:// y chrome-extension:// SÍ parsean, y esa es la trampa', () => {
+    // new URL('chrome://extensions').hostname === 'extensions'. Un patrón de un
+    // solo label llamado "extensions" capturaría las páginas internas de Chrome,
+    // y por eso el filtro de esquema (isTrackableUrl) existe aparte del matcher.
+    expect(getDomain('chrome://extensions')).toBe('extensions');
+    expect(getDomain('chrome-extension://abcdefghijklmnop/popup.html')).toBe('abcdefghijklmnop');
+    expect(isTrackableUrl('chrome://extensions')).toBe(false);
   });
 });

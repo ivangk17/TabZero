@@ -6,6 +6,13 @@ Este documento responde dos cosas: **para qué inputs concretos las implementaci
 
 Todos los valores de las tablas están verificados por tests que hoy pasan. Nada de esto es teórico.
 
+> **Nota (Fase 8).** Los 48 tests de caracterización en `src/__characterization__/`
+> que este documento cita como red de seguridad fueron borrados: eran el andamio
+> de la Fase 2 y la unificación ya está hecha. La cobertura viva de la semántica
+> elegida está en `src/lib/utils.test.ts` (matcher de dominio), `src/lib/classifier.test.ts`
+> (clasificación y precedencia) y `src/services/workspaceManager.test.ts`.
+> Este documento se conserva como registro de por qué se eligió cada semántica.
+
 ---
 
 ## Parte A — Matching de dominio ↔ workspace

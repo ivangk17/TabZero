@@ -7,6 +7,10 @@ you focus.
 
 Built for people who run 40+ tabs and treat the tab bar as working memory.
 
+> **The interface is in Spanish; this README is in English.** References such as
+> *Settings → DATOS*, and the labels in the screenshots, are quoted as they
+> appear on screen rather than translated.
+
 ---
 
 ## Screenshots
